@@ -1,7 +1,9 @@
 import {
   categoryOf,
+  isBridgeSite,
   isOpName,
   type BridgeError,
+  type BridgeSite,
   type JobStatus,
   type OpName,
 } from '@voyager-crew/bridge-protocol';
@@ -22,10 +24,11 @@ import {
 } from '../plugins/api';
 import { CALL_PLUGIN } from '../plugins/callPlugin';
 import type { PluginRegistry } from '../plugins/registry';
-import { type ExtensionState, policyFailure } from '../server/extensionState';
+import { type ExtensionState } from '../server/extensionState';
 import type { LastConversation } from '../state/lastConversation';
 import { type StoredPluginState, withSerialUpdates } from '../state/pluginState';
 import { failure, toBridgeError } from '../util/errors';
+import { isRecord } from '../util/isRecord';
 import type { Logger } from '../util/log';
 import { admissionFailure, jobCapacity } from './admission';
 import type { BlobStore } from './blobStore';
@@ -105,11 +108,13 @@ export class JobRunner {
       throw failure('not-paired', 'no extension is paired; run `voyager pair`');
     }
     const op = plugin === CALL_PLUGIN && isOpName(command) ? command : undefined;
-    const refused = policyFailure(this.deps.extension.policy?.state, op);
+    const site = jobSiteOf(input);
+    const refused = this.deps.extension.siteFailure(site, op);
     if (refused !== undefined) throw refused;
-    const available = this.deps.extension.opNames();
-    const required = this.deps.registry.plugin(plugin)?.requiresOps ?? [];
-    const missing = available === null ? [] : required.filter((op) => !available.has(op));
+    const available = this.deps.extension.opNames(site);
+    const required =
+      def.requiredOps?.(input) ?? this.deps.registry.plugin(plugin)?.requiresOps ?? [];
+    const missing = available === null ? [] : required.filter((req) => !available.has(req));
     if (missing.length > 0) {
       throw failure(
         'unsupported-op',
@@ -219,8 +224,10 @@ export class JobRunner {
       signal: controller.signal,
       slot,
       turns: this.turns,
-      available: () => extension.opNames(),
-      policy: () => extension.policy?.state,
+      available: (site) => extension.opNames(site),
+      policy: (site) => extension.policyFor(site),
+      sites: () => extension.sites,
+      site: () => jobSiteOf(job.input),
       onStart: (op) => {
         if (op === 'turns.waitReply' && job.status === 'running')
           this.setStatus(job, 'waiting-reply');
@@ -300,10 +307,12 @@ export class JobRunner {
     const conversationId = result?.conversationId;
     if (this.deps.rememberConversation === undefined || typeof conversationId !== 'string') return;
     const url = result?.conversationUrl;
+    const site = isBridgeSite(result?.site) ? result.site : jobSiteOf(job.input);
     try {
       await this.deps.rememberConversation({
         conversationId,
         ...(typeof url === 'string' ? { url } : {}),
+        ...(site === undefined ? {} : { site }),
         jobId: job.jobId,
         command: job.command,
         at: Date.now(),
@@ -321,6 +330,10 @@ export class JobRunner {
     this.deps.store.update(job, { status });
     this.deps.store.appendEvent(job.jobId, 'status', { status });
   }
+}
+
+function jobSiteOf(input: unknown): BridgeSite | undefined {
+  return isRecord(input) && isBridgeSite(input.site) ? input.site : undefined;
 }
 
 /** The input is the client's JSON, unchecked: a key that cannot be read is no key. */

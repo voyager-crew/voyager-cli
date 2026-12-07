@@ -36,11 +36,13 @@ export async function waitReplyApproving(
   ctx: JobContext,
   target: ReplyTarget,
   choice: ApprovalChoice | undefined,
+  autoConfirmResearch = false,
 ): Promise<TurnsWaitReplyResult> {
   const params = {
     conversationId: target.conversationId,
     afterUserTurnKey: target.afterUserTurnKey,
     stopOnApproval: true,
+    ...(autoConfirmResearch ? { autoConfirmResearch: true } : {}),
   };
   for (let answered = 0; ; answered += 1) {
     try {

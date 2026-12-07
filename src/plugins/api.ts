@@ -4,7 +4,13 @@
  * the terminal that started it. Plugins orchestrate neutral ops; they never
  * see a selector or a page.
  */
-import type { BlobRef, OpName, OpParamsMap, OpResultMap } from '@voyager-crew/bridge-protocol';
+import type {
+  BlobRef,
+  BridgeSite,
+  OpName,
+  OpParamsMap,
+  OpResultMap,
+} from '@voyager-crew/bridge-protocol';
 
 export interface ArgDef {
   readonly name: string;
@@ -36,9 +42,9 @@ export interface ForegroundContext {
   /** Progress for the person at the terminal (stderr). */
   note(message: string): void;
   /** The conversation of the last job that succeeded, if one is recorded. */
-  lastConversation(): Promise<
-    { readonly conversationId: string; readonly url?: string } | undefined
-  >;
+  lastConversation(
+    site?: BridgeSite,
+  ): Promise<{ readonly conversationId: string; readonly url?: string } | undefined>;
   /**
    * Ask the person at the terminal a yes/no question (default no). Undefined
    * when nobody can answer: no terminal on stdin and stderr (an agent, a pipe).
@@ -66,6 +72,8 @@ export interface Logger {
 export interface OpCallOptions {
   /** How long the server waits for the extension's result; defaults per op. */
   readonly timeoutMs?: number;
+  /** Target site for per-site policy & capability gating. */
+  readonly site?: BridgeSite;
 }
 
 export interface OpsClient {
@@ -143,6 +151,8 @@ export interface CommandDef<I = unknown> {
    * project), when jobs run side by side; a second job on the same key is `busy`.
    */
   conflictKey?(input: I): string | undefined;
+  /** Optional per-input op requirements; defaults to `plugin.requiresOps` when omitted. */
+  requiredOps?(input: I): readonly OpName[];
   run(ctx: JobContext, input: I): Promise<JobResult>;
   /** Phase C: resume a detached job with read-side ops only. */
   harvest?(ctx: JobContext, checkpoint: Checkpoint): Promise<JobResult>;

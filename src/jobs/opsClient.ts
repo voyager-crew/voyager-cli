@@ -1,15 +1,19 @@
 import {
+  isBridgeSite,
   validateOpParams,
   WAIT_REPLY_MAX_TIMEOUT_MS,
+  type BridgeSite,
   type OpName,
   type OpParamsMap,
   type OpResultMap,
   type PolicyState,
+  type SiteBridgeStatus,
 } from '@voyager-crew/bridge-protocol';
 
 import type { OpCallOptions, OpsClient } from '../plugins/api';
-import { policyFailure } from '../server/extensionState';
+import { checkOpGate } from '../server/extensionState';
 import { failure } from '../util/errors';
+import { isRecord } from '../util/isRecord';
 import { type PageTurns, takesPageTurn } from './pageTurns';
 import type { TaskSlot } from './taskSlot';
 
@@ -20,6 +24,7 @@ const DEFAULT_OP_TIMEOUT_MS: Readonly<Record<Exclude<OpName, 'turns.waitReply'>,
   'conversation.ready': 30_000,
   'model.inspect': 15_000,
   'model.select': 30_000,
+  'tools.select': 30_000,
   'composer.attach': 120_000,
   'composer.send': 30_000,
   'turns.read': 30_000,
@@ -52,9 +57,11 @@ export interface OpsClientHooks {
   readonly signal: AbortSignal;
   readonly slot: TaskSlot;
   readonly turns: PageTurns;
-  readonly available: () => ReadonlySet<OpName> | null;
+  readonly available: (site?: BridgeSite) => ReadonlySet<OpName> | null;
   /** The policy the extension last reported; undefined until it has polled. */
-  readonly policy: () => PolicyState | undefined;
+  readonly policy: (site?: BridgeSite) => PolicyState | undefined;
+  readonly sites?: () => Readonly<Partial<Record<BridgeSite, SiteBridgeStatus>>> | null;
+  readonly site?: () => BridgeSite | undefined;
   readonly onStart: (op: OpName) => void;
   readonly onEnd: (op: OpName) => void;
   readonly onProgress: (op: OpName, event: Readonly<Record<string, unknown>>) => void;
@@ -63,6 +70,7 @@ export interface OpsClientHooks {
 /** Turns one op call into one task in the slot and waits for its result. */
 export function createOpsClient(hooks: OpsClientHooks): OpsClient {
   const { jobId, signal, slot, turns } = hooks;
+  let inferredSite: BridgeSite | undefined;
   /**
    * Hold the page turn around `work`. It is given back only once the job's slot is empty:
    * a task given up early (cancel, deadline) may still be acting on the page.
@@ -84,14 +92,21 @@ export function createOpsClient(hooks: OpsClientHooks): OpsClient {
       options: OpCallOptions = {},
     ): Promise<OpResultMap[K]> {
       if (hooks.signal.aborted) throw failure('cancelled', 'job was cancelled');
-      const refused = policyFailure(hooks.policy(), op);
+      const rawParams = params as unknown;
+      const paramSite =
+        isRecord(rawParams) && isBridgeSite(rawParams.site) ? rawParams.site : undefined;
+      if (op === 'conversation.open' && paramSite !== undefined) inferredSite = paramSite;
+      const site = options.site ?? paramSite ?? hooks.site?.() ?? inferredSite;
+      const refused = checkOpGate(
+        {
+          policy: hooks.policy(site),
+          ops: hooks.available(site),
+          sites: hooks.sites?.(),
+        },
+        op,
+        site,
+      );
       if (refused !== undefined) throw refused;
-      const available = hooks.available();
-      if (available !== null && !available.has(op)) {
-        throw failure('unsupported-op', `the extension does not offer ${op}`, {
-          available: [...available],
-        });
-      }
       const checked = validateOpParams(op, params);
       if (!checked.ok) {
         throw failure('bad-request', `invalid params for ${op}`, { issues: checked.issues });
@@ -108,6 +123,7 @@ export function createOpsClient(hooks: OpsClientHooks): OpsClient {
             params: checked.value,
             deadlineMs,
             signal,
+            ...(site === undefined ? {} : { site }),
             onProgress: (event) => hooks.onProgress(op, event),
           });
           // TaskSlot validated the result with `validateOpResult(op, …)`.
