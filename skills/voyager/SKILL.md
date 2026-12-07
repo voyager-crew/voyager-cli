@@ -118,7 +118,7 @@ One job runs at a time unless the person turned on parallel jobs in the Voyager 
 
 ## The browser tab
 
-`ask`, `read` and every `project` command open their own ChatGPT tab and close it when they end, also after a failure. `--keep-tab` leaves it open, for when the person wants to look at the page. A tab the person has to act in stays open by itself: sign-in or a challenge (exit 3), and `send-unverified`.
+`ask`, `read`, `notebook` and every `project` command open their own tab on the target AI site (ChatGPT, Gemini, Google Flow, Flow Music, or NotebookLM) and close it when they end, also after a failure. `--keep-tab` leaves it open, for when the person wants to look at the page. A tab the person has to act in stays open by itself: sign-in or a challenge (exit 3), and `send-unverified`.
 
 ## Pairing (the person does this once)
 

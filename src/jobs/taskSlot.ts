@@ -16,6 +16,7 @@
 import {
   bridgeError,
   EXTENSION_OFFLINE_MS,
+  isBridgeSite,
   OP_VERSIONS,
   TASK_ACK_DEADLINE_MS,
   validateOpResult,
@@ -34,6 +35,7 @@ import {
 import { checkOpGate } from '../server/extensionState';
 import { BridgeFailure, failure } from '../util/errors';
 import { newId } from '../util/ids';
+import { isRecord } from '../util/isRecord';
 
 export interface TaskSlotOptions {
   readonly now?: () => number;
@@ -133,6 +135,9 @@ export class TaskSlot {
     if (input.signal?.aborted) throw failure('cancelled', 'job was cancelled');
     if (this.taskOf(input.jobId) !== undefined) return this.run(input);
     return new Promise<unknown>((resolve, reject) => {
+      const site =
+        input.site ??
+        (isRecord(input.params) && isBridgeSite(input.params.site) ? input.params.site : undefined);
       const entry: Entry = {
         task: {
           taskId: newId('t'),
@@ -144,7 +149,7 @@ export class TaskSlot {
           issuedAt: 0,
         },
         state: 'queued',
-        ...(input.site === undefined ? {} : { site: input.site }),
+        ...(site === undefined ? {} : { site }),
         delivered: false,
         abortDelivered: false,
         abortSentAt: 0,
@@ -249,7 +254,7 @@ export class TaskSlot {
       clearTimeout(entry.ackTimer);
       return false;
     }
-    if (entry.state === 'queued') {
+    if (entry.state === 'queued' || entry.state === 'dispatched') {
       const refused = checkOpGate(
         { policy: view.policy, ops: view.ops, sites: view.sites },
         entry.task.op,
@@ -262,7 +267,7 @@ export class TaskSlot {
       }
       return true;
     }
-    return entry.state === 'dispatched';
+    return false;
   }
 
   private sendAbort(entry: Entry): PollResponse {

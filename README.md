@@ -181,10 +181,10 @@ reported it.
 
 ## Good to know
 
-- `ask`, `read` and every `project` command open their own ChatGPT tab and close it when they
-  end, also after a failure; pass `--keep-tab` to leave it open. If ChatGPT asks you to sign in
-  or solve a challenge, Voyager CLI stops, leaves that tab open and says so (exit 3); it never
-  works around it.
+- `ask`, `read`, `notebook`, and every `project` command open their own tab on the target AI site
+  (ChatGPT, Gemini, Google Flow, Flow Music, or NotebookLM) and close it when they end, also after
+  a failure; pass `--keep-tab` to leave it open. If the site asks you to sign in or solve a
+  challenge, Voyager CLI stops, leaves that tab open and says so (exit 3); it never works around it.
 - The extension refuses jobs while its page data is missing or over 24 hours old (`policy-stale`).
   Commands then refresh it once from voyager.nagi.fun and go on; if that fails, they stop before
   sending anything and say why. `voyager call catalog.refresh` tries again.

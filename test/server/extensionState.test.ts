@@ -1,13 +1,17 @@
 import {
   BRIDGE_PATHS,
+  bridgePath,
   BRIDGE_SITES,
   OP_NAMES,
   type BridgeSite,
+  type CatalogRefreshResult,
+  type JobSubmitResponse,
   type OpName,
   type SiteBridgeStatus,
 } from '@voyager-crew/bridge-protocol';
 import { afterEach, describe, expect, it } from 'vitest';
 
+import type { JobDetail } from '../../src/jobs/jobStore';
 import { checkOpGate, ExtensionState } from '../../src/server/extensionState';
 import { FakeExtension, pairFake } from '../helpers/fakeExtension';
 import { data, errorCode, startTestServer, until, type TestServer } from '../helpers/server';
@@ -150,11 +154,75 @@ describe('mixed-version extension capability gating', () => {
     }
     expect(fake.tasks).toEqual([]);
 
+    // Raw `composer.send` with explicit `{ site: 'gemini' }` is also rejected against ChatGPT-only.
+    const rawSend = await t.cli('POST', BRIDGE_PATHS.call, {
+      op: 'composer.send',
+      params: { text: 'hello gemini', site: 'gemini' },
+    });
+    expect(rawSend.status).toBe(400);
+    expect(errorCode(rawSend)).toBe('unsupported-op');
+    expect((rawSend.json as { error: { message: string } }).error.message).toContain('gemini');
+
+    // Legacy ChatGPT-only extension advertising global catalog.refresh must reject Google-host refresh.
+    const rawRefresh = await t.cli('POST', BRIDGE_PATHS.call, {
+      op: 'catalog.refresh',
+      params: { host: 'gemini.google.com' },
+    });
+    expect(rawRefresh.status).toBe(400);
+    expect(errorCode(rawRefresh)).toBe('unsupported-op');
+    expect((rawRefresh.json as { error: { message: string } }).error.message).toContain('gemini');
+    expect(fake.tasks).toEqual([]);
+
     const chatgptRes = await t.cli('POST', BRIDGE_PATHS.jobs, {
       plugin: 'ask',
       command: 'ask',
       input: { prompt: 'hello chatgpt', keepTab: false },
     });
     expect(chatgptRes.status).toBe(202);
+  });
+
+  it('allows catalog.refresh for gemini.google.com on a Gemini-only extension with empty ChatGPT ops', async () => {
+    t = await startTestServer();
+    fake = new FakeExtension(t.port, {
+      'catalog.refresh': (params): CatalogRefreshResult => ({
+        host: (params as { host?: string }).host ?? 'gemini.google.com',
+        status: 'updated',
+        revision: 4,
+        extensionVersion: '2.5.0',
+      }),
+    });
+    // Gemini-only setup: global ChatGPT ops list is empty, only sites.gemini is advertised.
+    fake.ops = [];
+    fake.sites = {
+      gemini: {
+        enabled: true,
+        policy: { revision: 0, state: 'stale' },
+        ops: [{ name: 'catalog.refresh', v: 1 }],
+      },
+    };
+    await pairFake(fake, t.cli);
+    fake.start();
+    await until(async () => {
+      const status = data<{ extension: { sites?: Partial<Record<BridgeSite, SiteBridgeStatus>> } }>(
+        await t!.cli('GET', BRIDGE_PATHS.status),
+      );
+      return status.extension.sites?.gemini !== undefined;
+    });
+
+    const submitted = await t.cli('POST', BRIDGE_PATHS.call, {
+      op: 'catalog.refresh',
+      params: { host: 'gemini.google.com' },
+    });
+    expect(submitted.status).toBe(202);
+    const { jobId } = data<JobSubmitResponse>(submitted);
+    let job: JobDetail | undefined;
+    await until(async () => {
+      job = data<JobDetail>(await t!.cli('GET', bridgePath.job(jobId)));
+      return job.status === 'succeeded' || job.status === 'failed';
+    }, 5_000);
+    expect(job?.status).toBe('succeeded');
+    expect(fake.tasks.map((task) => [task.op, task.params])).toEqual([
+      ['catalog.refresh', { host: 'gemini.google.com' }],
+    ]);
   });
 });

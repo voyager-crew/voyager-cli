@@ -49,9 +49,9 @@ async function policyReported(client: ServeClient, site?: BridgeSite): Promise<b
   while (Date.now() < deadline) {
     const status = await client.request<StatusResponse>('GET', BRIDGE_PATHS.status);
     const state =
-      site !== undefined
-        ? (status.extension.sites?.[site]?.policy?.state ?? status.extension.policy?.state)
-        : status.extension.policy?.state;
+      site !== undefined && site !== 'chatgpt'
+        ? status.extension.sites?.[site]?.policy?.state
+        : (status.extension.sites?.chatgpt?.policy?.state ?? status.extension.policy?.state);
     if (state !== 'stale') return true;
     await new Promise((resolve) => setTimeout(resolve, POLICY_POLL_MS));
   }
