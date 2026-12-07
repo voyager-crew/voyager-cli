@@ -57,9 +57,9 @@ export interface OpsClientHooks {
   readonly signal: AbortSignal;
   readonly slot: TaskSlot;
   readonly turns: PageTurns;
-  readonly available: (site?: BridgeSite) => ReadonlySet<OpName> | null;
+  readonly available: (site?: BridgeSite, op?: OpName) => ReadonlySet<OpName> | null;
   /** The policy the extension last reported; undefined until it has polled. */
-  readonly policy: (site?: BridgeSite) => PolicyState | undefined;
+  readonly policy: (site?: BridgeSite, op?: OpName) => PolicyState | undefined;
   readonly sites?: () => Readonly<Partial<Record<BridgeSite, SiteBridgeStatus>>> | null;
   readonly site?: () => BridgeSite | undefined;
   readonly onStart: (op: OpName) => void;
@@ -86,6 +86,11 @@ export function createOpsClient(hooks: OpsClientHooks): OpsClient {
   };
   return {
     exclusive: (work) => inTurn(work),
+    supports(op: OpName, options: OpCallOptions = {}): boolean {
+      const site = options.site ?? hooks.site?.() ?? inferredSite;
+      const available = hooks.available(site, op);
+      return available === null || available.has(op);
+    },
     async call<K extends OpName>(
       op: K,
       params: OpParamsMap[K],
@@ -99,8 +104,8 @@ export function createOpsClient(hooks: OpsClientHooks): OpsClient {
       const site = options.site ?? paramSite ?? hooks.site?.() ?? inferredSite;
       const refused = checkOpGate(
         {
-          policy: hooks.policy(site),
-          ops: hooks.available(site),
+          policy: hooks.policy(site, op),
+          ops: hooks.available(site, op),
           sites: hooks.sites?.(),
         },
         op,

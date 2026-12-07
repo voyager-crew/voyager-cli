@@ -15,8 +15,8 @@ export const SITE_HOSTS: Readonly<Record<BridgeSite, string>> = {
   chatgpt: 'chatgpt.com',
   gemini: 'gemini.google.com',
   flow: 'flow.google.com',
-  flowmusic: 'flowmusic.app',
-  notebooklm: 'notebooklm.google.com',
+  flowmusic: 'www.flowmusic.app',
+  notebooklm: 'notebook.google.com',
 };
 
 export const SITE_LABELS: Readonly<Record<BridgeSite, string>> = {
@@ -26,6 +26,16 @@ export const SITE_LABELS: Readonly<Record<BridgeSite, string>> = {
   flowmusic: 'Flow Music',
   notebooklm: 'NotebookLM',
 };
+
+function resolveGateSite(
+  sites: Readonly<Partial<Record<BridgeSite, SiteBridgeStatus>>> | null | undefined,
+  site: BridgeSite | undefined,
+  op?: OpName,
+): BridgeSite | undefined {
+  if (op !== undefined && isPolicyExemptOp(op)) return site;
+  if (site !== undefined) return site;
+  return sites !== null && sites !== undefined ? 'chatgpt' : undefined;
+}
 
 /**
  * The failure a denied or stale extension policy means for any op. Checked
@@ -66,25 +76,28 @@ export function checkOpGate(
   op: OpName,
   site?: BridgeSite,
 ): BridgeFailure | undefined {
-  const siteStatus = site === undefined ? undefined : state.sites?.[site];
+  const effectiveSite = resolveGateSite(state.sites, site, op);
+  const siteStatus = effectiveSite === undefined ? undefined : state.sites?.[effectiveSite];
   if (siteStatus !== undefined) {
     if (!siteStatus.enabled && !isPolicyExemptOp(op)) {
-      return failure('bridge-disabled', `the ${site} bridge is disabled in the Voyager extension`, {
-        site,
-      });
+      return failure(
+        'bridge-disabled',
+        `the ${effectiveSite} bridge is disabled in the Voyager extension`,
+        { site: effectiveSite },
+      );
     }
-    const refused = policyFailure(siteStatus.policy.state, op, site);
+    const refused = policyFailure(siteStatus.policy.state, op, effectiveSite);
     if (refused !== undefined) return refused;
     const ops = new Set(siteStatus.ops.map((entry) => entry.name));
-    if (!ops.has(op)) {
-      return failure('unsupported-op', `the extension does not offer ${op} for ${site}`, {
-        site,
+    if (!ops.has(op) && !(isPolicyExemptOp(op) && state.ops?.has(op) === true)) {
+      return failure('unsupported-op', `the extension does not offer ${op} for ${effectiveSite}`, {
+        site: effectiveSite,
         available: [...ops],
       });
     }
     return undefined;
   }
-  const refused = policyFailure(state.policy, op, site);
+  const refused = policyFailure(state.policy, op, effectiveSite);
   if (refused !== undefined) return refused;
   if (state.ops !== null && !state.ops.has(op)) {
     return failure('unsupported-op', `the extension does not offer ${op}`, {
@@ -108,33 +121,35 @@ export class ExtensionState {
   maxTasks: number | null = null;
   sites: Readonly<Partial<Record<BridgeSite, SiteBridgeStatus>>> | null = null;
 
-  siteStatus(site?: BridgeSite): SiteBridgeStatus | undefined {
-    return site === undefined ? undefined : this.sites?.[site];
+  siteStatus(site?: BridgeSite, op?: OpName): SiteBridgeStatus | undefined {
+    const effective = resolveGateSite(this.sites, site, op);
+    return effective === undefined ? undefined : this.sites?.[effective];
   }
 
-  policyFor(site?: BridgeSite): PolicyState | undefined {
-    return this.siteStatus(site)?.policy.state ?? this.policy?.state;
+  policyFor(site?: BridgeSite, op?: OpName): PolicyState | undefined {
+    return this.siteStatus(site, op)?.policy.state ?? this.policy?.state;
   }
 
-  opNames(site?: BridgeSite): ReadonlySet<OpName> | null {
-    const siteOps = this.siteStatus(site)?.ops;
-    if (siteOps !== undefined) return new Set(siteOps.map((op) => op.name));
-    return this.ops === null ? null : new Set(this.ops.map((op) => op.name));
+  opNames(site?: BridgeSite, op?: OpName): ReadonlySet<OpName> | null {
+    const siteOps = this.siteStatus(site, op)?.ops;
+    if (siteOps !== undefined) return new Set(siteOps.map((entry) => entry.name));
+    return this.ops === null ? null : new Set(this.ops.map((entry) => entry.name));
   }
 
   siteFailure(site?: BridgeSite, op?: OpName): BridgeFailure | undefined {
-    const siteStatus = this.siteStatus(site);
+    const effective = resolveGateSite(this.sites, site, op);
+    const siteStatus = effective === undefined ? undefined : this.sites?.[effective];
     if (siteStatus !== undefined) {
       if (!siteStatus.enabled && !(op !== undefined && isPolicyExemptOp(op))) {
         return failure(
           'bridge-disabled',
-          `the ${site} bridge is disabled in the Voyager extension`,
-          { site },
+          `the ${effective} bridge is disabled in the Voyager extension`,
+          { site: effective },
         );
       }
-      return policyFailure(siteStatus.policy.state, op, site);
+      return policyFailure(siteStatus.policy.state, op, effective);
     }
-    return policyFailure(this.policy?.state, op, site);
+    return policyFailure(this.policy?.state, op, effective);
   }
 
   forget(): void {

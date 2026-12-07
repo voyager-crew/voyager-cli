@@ -111,7 +111,7 @@ export class JobRunner {
     const site = jobSiteOf(input);
     const refused = this.deps.extension.siteFailure(site, op);
     if (refused !== undefined) throw refused;
-    const available = this.deps.extension.opNames(site);
+    const available = this.deps.extension.opNames(site, op);
     const required =
       def.requiredOps?.(input) ?? this.deps.registry.plugin(plugin)?.requiresOps ?? [];
     const missing = available === null ? [] : required.filter((req) => !available.has(req));
@@ -224,8 +224,8 @@ export class JobRunner {
       signal: controller.signal,
       slot,
       turns: this.turns,
-      available: (site) => extension.opNames(site),
-      policy: (site) => extension.policyFor(site),
+      available: (site, op) => extension.opNames(site, op),
+      policy: (site, op) => extension.policyFor(site, op),
       sites: () => extension.sites,
       site: () => jobSiteOf(job.input),
       onStart: (op) => {
