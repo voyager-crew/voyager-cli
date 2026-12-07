@@ -128,6 +128,39 @@ voyager pair
 
 It prints a code like `1234-5678`. The person types it into the Voyager popup (ChatGPT bridge card → Pair) within 5 minutes. Show them the code and wait. `voyager status` shows whether the extension is paired and when it last connected.
 
+## Multi-site Google AI (`gemini`, `flow`, `flowmusic`, `notebooklm`)
+
+`voyager` also drives Google AI Pro/Ultra web apps when enabled in the Voyager extension (`--site` or auto-inferred from URL/flags, or `VOYAGER_SITE`):
+
+```sh
+# Gemini (models: auto, hydrogen, 4-hydrogen, neon, 4-neon, carbon, 4-carbon, current)
+voyager ask --json --site gemini --model 4-hydrogen --thinking high --tool search --tool canvas --include-thoughts "Design a state machine"
+voyager ask --json --gem <gemId|url> --temp "Review this draft"
+voyager ask --json --site gemini --tool deep-research --auto-confirm-research "Survey recent papers on ..."
+
+# Google Flow (models: nano-banana-2.1, omni-1.2-flash, veo-3.1-lite; downloads media to files/)
+voyager ask --json --site flow --model veo-3.1-lite --media video --video-type frames --ratio 16:9 --duration 8s --count 1 "Sunrise over mountains"
+voyager ask --json --site flow --model nano-banana-2.1 --media image --ratio 1:1 --agent-mode "Minimalist geometric poster"
+
+# Flow Music (downloads audio/stems to files/)
+voyager ask --json --site flowmusic "Upbeat synthwave instrumental at 118 BPM"
+
+# NotebookLM & Gemini Notebooks
+voyager notebook list --json
+voyager notebook create --json "Paper Notes"
+voyager notebook upload --json "Paper Notes" ./paper.pdf
+voyager ask --json --notebook "Paper Notes" "Summarize the key findings"
+voyager ask --json --site gemini --notebook "Paper Notes" "Compare section 2 and 3"
+
+# Multi-site read & per-site --continue
+voyager read --json https://gemini.google.com/app/<id> --include-thoughts
+voyager ask --json --site gemini --continue "Refine the second point"
+```
+
+- `--continue` tracks the last succeeded conversation **per site** (`chatgpt`, `gemini`, `flow`, `flowmusic`, `notebooklm`), so `--site gemini --continue` never overwrites ChatGPT `--continue`.
+- `--include-thoughts` writes `thoughts.md` beside `response.md` and sets `thoughtsPath` in JSON when the site returns thoughts.
+- Media outputs (`--site flow`, `--site flowmusic`, Gemini generated images) are downloaded to `output/files/` just like ChatGPT file attachments.
+
 ## Other commands
 
 - `voyager job list | show <id> | cancel <id>`: cancelling stops Voyager from watching. A prompt already sent stays in ChatGPT.

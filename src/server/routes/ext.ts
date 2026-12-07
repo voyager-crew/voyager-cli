@@ -159,6 +159,7 @@ async function poll(core: ServerCore, ctx: RouteContext): Promise<Reply> {
   core.extension.account = request.account ?? null;
   // Absent from a Voyager without parallel jobs; `voyager status` tells that apart from "off".
   core.extension.maxTasks = request.maxTasks ?? null;
+  core.extension.sites = request.sites ?? null;
   core.slot.notePoll();
   // A newer poll replaces a held one (the service worker restarted, or retried).
   core.heldPoll?.();
@@ -170,6 +171,7 @@ async function poll(core: ServerCore, ctx: RouteContext): Promise<Reply> {
     inflight: new Set(request.inflight.map((entry) => entry.taskId)),
     ops: core.extension.opNames(),
     policy: request.policy.state,
+    sites: core.extension.sites,
   };
   const immediate = core.slot.poll(view);
   if (immediate !== undefined) return { status: 200, data: immediate };

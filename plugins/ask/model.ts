@@ -1,10 +1,13 @@
 /**
- * `voyager ask --model`: the extension expands a preset through the site data
- * (`{ preset }`), so the CLI only names it. The selection stays afterwards:
- * the person asks on Pro, and the point is that a page left on another
- * effort is moved back to Pro before the send, not the other way round.
+ * `voyager ask --model` and `--tool`: selects the model (plus `--thinking` and
+ * Flow media options) and optional tools before attachments or sending.
  */
-import type { ModelSelection } from '@voyager-crew/bridge-protocol';
+import type {
+  BridgeSite,
+  ModelSelection,
+  ModelSelectOptions,
+  ToolsSelectResult,
+} from '@voyager-crew/bridge-protocol';
 
 import type { JobContext } from '../../src/plugins/api';
 import { failure } from '../../src/util/errors';
@@ -13,6 +16,27 @@ import { failure } from '../../src/util/errors';
 export const ASK_MODELS = ['pro', 'extra-high', 'high', 'medium', 'instant', 'current'] as const;
 export type AskModel = (typeof ASK_MODELS)[number];
 export const DEFAULT_ASK_MODEL: AskModel = 'pro';
+
+export const GEMINI_MODELS = [
+  'auto',
+  'hydrogen',
+  '4-hydrogen',
+  'neon',
+  '4-neon',
+  'carbon',
+  '4-carbon',
+  'current',
+] as const;
+
+export const FLOW_MODELS = [
+  'nano-banana',
+  'nano-banana-2.1',
+  'omni',
+  'omni-1.2-flash',
+  'veo',
+  'veo-3.1-lite',
+  'current',
+] as const;
 
 export function parseAskModel(raw: unknown): AskModel {
   if (raw === undefined) return DEFAULT_ASK_MODEL;
@@ -27,7 +51,7 @@ export function parseAskModel(raw: unknown): AskModel {
 
 /** What `ask` reports as `model`: what was asked for, what the page showed before and after. */
 export interface ModelReport {
-  readonly requested: AskModel;
+  readonly requested: string;
   readonly observed: ModelSelection | null;
   readonly previous: ModelSelection | null;
 }
@@ -39,4 +63,54 @@ export async function chooseModel(ctx: JobContext, requested: AskModel): Promise
     capturePrevious: true,
   });
   return { requested, observed: selected.observed, previous: selected.previous ?? null };
+}
+
+export async function chooseSiteModel(
+  ctx: JobContext,
+  options: {
+    readonly site: BridgeSite;
+    readonly model?: string;
+    readonly thinking?: string;
+    readonly mode?: 'chat' | 'task';
+    readonly mediaOptions?: ModelSelectOptions;
+  },
+): Promise<ModelReport> {
+  if (
+    options.site === 'chatgpt' &&
+    options.thinking === undefined &&
+    options.mediaOptions === undefined
+  ) {
+    return chooseModel(ctx, (options.model ?? DEFAULT_ASK_MODEL) as AskModel);
+  }
+  const hasModel = options.model !== undefined && options.model !== 'current';
+  if (!hasModel && options.thinking === undefined && options.mediaOptions === undefined) {
+    return { requested: options.model ?? 'current', observed: null, previous: null };
+  }
+  const targetModel = hasModel
+    ? options.model!
+    : options.thinking !== undefined
+      ? 'auto'
+      : 'current';
+  const selected = await ctx.ops.call('model.select', {
+    target: {
+      mode: options.mode === 'task' ? 'task' : 'chat',
+      model: targetModel,
+      ...(options.thinking === undefined ? {} : { thinking: options.thinking }),
+    },
+    ...(options.mediaOptions === undefined ? {} : { options: options.mediaOptions }),
+    capturePrevious: true,
+  });
+  return {
+    requested: options.model ?? targetModel,
+    observed: selected.observed,
+    previous: selected.previous ?? null,
+  };
+}
+
+export async function selectTools(
+  ctx: JobContext,
+  tools: readonly string[] | undefined,
+): Promise<ToolsSelectResult | undefined> {
+  if (tools === undefined || tools.length === 0) return undefined;
+  return ctx.ops.call('tools.select', { tools });
 }

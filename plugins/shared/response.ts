@@ -24,9 +24,22 @@ export const EXTERNAL_CONTENT_NOTICE =
 export interface SavedResponse {
   readonly responsePath: string;
   readonly sha256: string;
+  readonly thoughtsPath?: string;
 }
 
 function manifest(read: TurnsReadResult, saved: SavedResponse, files: ReplyFiles['files'] = []) {
+  const thoughtsEntry =
+    saved.thoughtsPath !== undefined && typeof read.thoughts === 'string'
+      ? [
+          {
+            path: saved.thoughtsPath,
+            name: 'thoughts.md',
+            size: Buffer.byteLength(read.thoughts, 'utf8'),
+            sha256: sha256Hex(read.thoughts),
+            source: 'turns.read',
+          },
+        ]
+      : [];
   return {
     files: [
       {
@@ -36,6 +49,7 @@ function manifest(read: TurnsReadResult, saved: SavedResponse, files: ReplyFiles
         sha256: saved.sha256,
         source: 'turns.read',
       },
+      ...thoughtsEntry,
       ...files.map((file) => ({ ...file, source: 'files.download' })),
     ],
     turnKey: read.turnKey,
@@ -64,12 +78,29 @@ export function requireReplyContent(
   );
 }
 
-/** `response.md` and `manifest.json` in the job's output folder. */
-export async function saveResponse(ctx: JobContext, read: TurnsReadResult): Promise<SavedResponse> {
+/** `response.md` (and optional `thoughts.md`) and `manifest.json` in the job's output folder. */
+export async function saveResponse(
+  ctx: JobContext,
+  read: TurnsReadResult,
+  options: { readonly includeThoughts?: boolean } = {},
+): Promise<SavedResponse> {
   const responsePath = join(ctx.outputDir, 'response.md');
   const bytes = Buffer.from(read.markdown, 'utf8');
   await writeFileExclusive(responsePath, bytes);
-  const saved = { responsePath, sha256: sha256Hex(bytes) };
+  let thoughtsPath: string | undefined;
+  if (
+    options.includeThoughts === true &&
+    typeof read.thoughts === 'string' &&
+    read.thoughts !== ''
+  ) {
+    thoughtsPath = join(ctx.outputDir, 'thoughts.md');
+    await writeFileExclusive(thoughtsPath, Buffer.from(read.thoughts, 'utf8'));
+  }
+  const saved: SavedResponse = {
+    responsePath,
+    sha256: sha256Hex(bytes),
+    ...(thoughtsPath === undefined ? {} : { thoughtsPath }),
+  };
   await writeFileExclusive(
     join(ctx.outputDir, 'manifest.json'),
     `${JSON.stringify(manifest(read, saved), null, 2)}\n`,
@@ -213,10 +244,13 @@ export function presentResponse(job: FinishedJob): {
     : [];
   // An extension without downloads gets one line for the whole reply, not one per file.
   const outdated = failed.filter((file) => file.error?.code === 'unsupported-op').length;
+  const thoughtsNote =
+    typeof job.result?.thoughtsPath === 'string' ? [`thoughts: ${job.result.thoughtsPath}`] : [];
   return {
     stdout: markdown.endsWith('\n') ? markdown : `${markdown}\n`,
     notes: [
       `response: ${String(job.result?.responsePath)}`,
+      ...thoughtsNote,
       ...files.map((file) => `file: ${String(file.path)}`),
       ...failed
         .filter((file) => file.error?.code !== 'unsupported-op')

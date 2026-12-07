@@ -19,6 +19,7 @@ import {
   OP_VERSIONS,
   TASK_ACK_DEADLINE_MS,
   validateOpResult,
+  type BridgeSite,
   type BridgeTask,
   type Envelope,
   type ErrorCode,
@@ -26,10 +27,11 @@ import {
   type OpName,
   type PolicyState,
   type PollResponse,
+  type SiteBridgeStatus,
   type ValidatedBridgeTask,
 } from '@voyager-crew/bridge-protocol';
 
-import { policyFailure } from '../server/extensionState';
+import { checkOpGate } from '../server/extensionState';
 import { BridgeFailure, failure } from '../util/errors';
 import { newId } from '../util/ids';
 
@@ -47,6 +49,7 @@ type TaskState = 'queued' | 'dispatched' | 'acked' | 'running';
 
 interface Entry {
   readonly task: { -readonly [K in keyof BridgeTask]: BridgeTask[K] };
+  readonly site?: BridgeSite;
   state: TaskState;
   delivered: boolean;
   abandoned?: ErrorCode;
@@ -67,6 +70,7 @@ export interface PollView {
   /** Ops the extension declared; null until it has polled once. */
   readonly ops: ReadonlySet<OpName> | null;
   readonly policy: PolicyState;
+  readonly sites?: Readonly<Partial<Record<BridgeSite, SiteBridgeStatus>>> | null;
 }
 
 export interface RunTaskInput {
@@ -76,6 +80,7 @@ export interface RunTaskInput {
   readonly params: unknown;
   readonly deadlineMs: number;
   readonly signal?: AbortSignal;
+  readonly site?: BridgeSite;
   readonly onProgress?: (event: Readonly<Record<string, unknown>>) => void;
 }
 
@@ -139,6 +144,7 @@ export class TaskSlot {
           issuedAt: 0,
         },
         state: 'queued',
+        ...(input.site === undefined ? {} : { site: input.site }),
         delivered: false,
         abortDelivered: false,
         abortSentAt: 0,
@@ -244,19 +250,13 @@ export class TaskSlot {
       return false;
     }
     if (entry.state === 'queued') {
-      const refused = policyFailure(view.policy, entry.task.op);
+      const refused = checkOpGate(
+        { policy: view.policy, ops: view.ops, sites: view.sites },
+        entry.task.op,
+        entry.site,
+      );
       if (refused !== undefined) {
         this.settle(entry, refused);
-        this.release(entry);
-        return false;
-      }
-      if (view.ops !== null && !view.ops.has(entry.task.op)) {
-        this.settle(
-          entry,
-          failure('unsupported-op', `the extension does not offer ${entry.task.op}`, {
-            available: [...view.ops],
-          }),
-        );
         this.release(entry);
         return false;
       }

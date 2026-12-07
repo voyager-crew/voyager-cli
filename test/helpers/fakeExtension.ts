@@ -11,11 +11,13 @@ import {
   PROTOCOL,
   PROTOCOL_HEADER,
   validateEnvelope,
+  type BridgeSite,
   type ErrorCode,
   type OpCapability,
   type OpName,
   type PolicyReport,
   type PollResponse,
+  type SiteBridgeStatus,
   type ValidatedBridgeTask,
 } from '@voyager-crew/bridge-protocol';
 
@@ -34,11 +36,17 @@ export class OpError extends Error {
   }
 }
 
-export type OpHandler = (
-  params: unknown,
-  task: ValidatedBridgeTask,
-  tools: { progress(event: Record<string, unknown>): Promise<void>; aborted(): boolean },
-) => unknown;
+export interface OpTools {
+  progress(event: Record<string, unknown>): Promise<void>;
+  aborted(): boolean;
+  uploadBlob?(file: {
+    name: string;
+    bytes: Buffer;
+    mime: string;
+  }): Promise<{ blobId: string; name: string; size: number; sha256: string; mime: string }>;
+}
+
+export type OpHandler = (params: unknown, task: ValidatedBridgeTask, tools: OpTools) => unknown;
 
 /** Valid results for a text-only ask (each passes `validateOpResult`). */
 export const ASK_HANDLERS: Partial<Record<OpName, OpHandler>> = {
@@ -97,6 +105,8 @@ export class FakeExtension {
   account: unknown = undefined;
   /** Tasks it runs at once, as each poll reports; left out (one) while undefined. */
   maxTasks: number | undefined = undefined;
+  /** Multi-site status reported in each poll; left out while undefined. */
+  sites: Partial<Record<BridgeSite, SiteBridgeStatus>> | undefined = undefined;
   readonly tasks: ValidatedBridgeTask[] = [];
   /** Each task's start and end, in order, as the handlers ran them. */
   readonly timeline: { readonly at: 'start' | 'end'; readonly task: ValidatedBridgeTask }[] = [];
@@ -161,6 +171,7 @@ export class FakeExtension {
       policy: this.policy,
       ...(this.account === undefined ? {} : { account: this.account }),
       ...(this.maxTasks === undefined ? {} : { maxTasks: this.maxTasks }),
+      ...(this.sites === undefined ? {} : { sites: this.sites }),
     });
     if (response.status === 204) return { status: 204 };
     const body = this.check(response, 'pollResponse');
@@ -240,6 +251,25 @@ export class FakeExtension {
           await this.request('POST', bridgePath.taskProgress(task.taskId), { seq, event });
         },
         aborted: () => running.aborted,
+        uploadBlob: async ({ name, bytes, mime }) => {
+          const sha256 = sha256Hex(bytes);
+          const created = await this.request('POST', BRIDGE_PATHS.extBlobs, {
+            jobId: task.jobId,
+            taskId: task.taskId,
+            name,
+            size: bytes.length,
+            sha256,
+            mime,
+          });
+          const { blobId } = (created.json as { data: { blobId: string } }).data;
+          await this.request('POST', bridgePath.blob(blobId), {
+            blobId,
+            offset: 0,
+            base64: bytes.toString('base64'),
+          });
+          await this.request('POST', bridgePath.blobCommit(blobId), {});
+          return { blobId, name, size: bytes.length, sha256, mime };
+        },
       });
       envelope = { ok: true, data };
     } catch (error) {

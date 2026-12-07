@@ -100,6 +100,39 @@ voyager ask --repo owner/name "CI 为什么挂了？"       # 让 ChatGPT 的 Gi
 这时 voyager 以退出码 3 停下，并给出对话链接，你去那里点。插件 2.2.0 及以上，加 `--approve-apps always` 就由插件替你点「始终允许」，
 `--approve-apps once` 点「允许一次」。点过「始终允许」，这张卡之后也可能再出现。
 
+## 多站点 Google AI（Gemini / Flow / Flow Music / NotebookLM）
+
+除了 ChatGPT，Voyager CLI 也支持通过同一个本地桥驱动 Google AI Pro/Ultra 网页端（通过 `--site` 指定，或根据链接/参数自动识别，也可用环境变量 `VOYAGER_SITE`）：
+
+```sh
+# Gemini（模型：auto / hydrogen / 4-hydrogen / neon / 4-neon / carbon / 4-carbon / current）
+voyager ask --site gemini --model 4-hydrogen --thinking high --tool search --tool canvas --include-thoughts "设计一个状态机"
+voyager ask --gem <gemId|url> --temp "帮我润色这段话"
+voyager ask --site gemini --tool deep-research --auto-confirm-research "调研一下..."
+
+# Google Flow（模型：nano-banana-2.1 / omni-1.2-flash / veo-3.1-lite，生成结果自动下载到 files/）
+voyager ask --site flow --model veo-3.1-lite --media video --video-type frames --ratio 16:9 --duration 8s "山巅日出延时摄影"
+voyager ask --site flow --model nano-banana-2.1 --media image --ratio 1:1 --count 2 --agent-mode "极简几何海报"
+
+# Flow Music（音频与分轨自动下载到 files/）
+voyager ask --site flowmusic "118 BPM 合成器浪潮纯音乐"
+
+# NotebookLM 与 Gemini 笔记本
+voyager notebook list
+voyager notebook create "论文资料"
+voyager notebook upload "论文资料" ./paper.pdf
+voyager ask --notebook "论文资料" "总结核心结论"
+voyager ask --site gemini --notebook "论文资料" "对比第 2 节和第 3 节"
+
+# 读取与按站点独立的 --continue
+voyager read https://gemini.google.com/app/<id> --include-thoughts
+voyager ask --site gemini --continue "补充一下边界情况"
+```
+
+- `--continue` 按站点独立记录最近一次成功的对话，各个站点互不覆盖。
+- `--include-thoughts` 会在模型返回思考过程时在 `response.md` 旁保存 `thoughts.md`。
+- `voyager status` 会显示各个已启用站点的策略版本与可用操作数量。
+
 ## 给 agent 用
 
 Claude Code、Codex 以及任何能运行终端命令的 agent 都能用 Voyager CLI。先装上教它们怎么用的 skill：

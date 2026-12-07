@@ -1,4 +1,4 @@
-import { BRIDGE_PATHS, type JobSubmitResponse } from '@voyager-crew/bridge-protocol';
+import { BRIDGE_PATHS, isBridgeSite, type JobSubmitResponse } from '@voyager-crew/bridge-protocol';
 import { mkdir, readdir, rm, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline/promises';
@@ -9,6 +9,7 @@ import type { PluginRegistry } from '../../plugins/registry';
 import { readLastConversation } from '../../state/lastConversation';
 import type { StatePaths } from '../../state/paths';
 import { newId } from '../../util/ids';
+import { isRecord } from '../../util/isRecord';
 import { parse, waitTimeout, WAIT_OPTIONS } from '../args';
 import { note, printJson } from '../output';
 import { submitWithFreshPolicy } from '../policyRefresh';
@@ -77,7 +78,7 @@ export async function pluginCommand(
     cwd: process.cwd(),
     stagingDir: stagingFor(paths),
     note,
-    lastConversation: () => readLastConversation(paths),
+    lastConversation: (site) => readLastConversation(paths, site),
     ...(confirm === undefined ? {} : { confirm }),
   };
   const input = await found.def.prepare(fg, args);
@@ -87,6 +88,7 @@ export async function pluginCommand(
     return 0;
   }
   const client = await ensureServe(paths);
+  const site = isRecord(input) && isBridgeSite(input.site) ? input.site : undefined;
   return submitAndWait(
     client,
     registry,
@@ -96,12 +98,15 @@ export async function pluginCommand(
       timeoutMs: waitTimeout(args),
     },
     () =>
-      submitWithFreshPolicy(client, () =>
-        client.request<JobSubmitResponse>('POST', BRIDGE_PATHS.jobs, {
-          plugin: found.plugin.name,
-          command: found.command,
-          input,
-        }),
+      submitWithFreshPolicy(
+        client,
+        () =>
+          client.request<JobSubmitResponse>('POST', BRIDGE_PATHS.jobs, {
+            plugin: found.plugin.name,
+            command: found.command,
+            input,
+          }),
+        site,
       ),
   );
 }
