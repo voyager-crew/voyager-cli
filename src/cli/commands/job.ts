@@ -11,13 +11,14 @@ import {
 import { ensureServe, type ServeClient } from '../../client/serveClient';
 import type { JobDetail } from '../../jobs/jobStore';
 import type { PluginRegistry } from '../../plugins/registry';
+import { SITE_LABELS } from '../../server/extensionState';
 import type { StatePaths } from '../../state/paths';
 import { BridgeFailure, failure } from '../../util/errors';
 import { accountJson } from '../accountPlan';
 import { parse, waitTimeout, WAIT_OPTIONS } from '../args';
 import { EXIT } from '../exitCodes';
 import { note, printJson, printLine } from '../output';
-import { presentJob, UNTRUSTED_NOTICE } from '../present';
+import { jobSite, presentJob, UNTRUSTED_NOTICE } from '../present';
 import { describeEvent, waitForJob } from '../waitJob';
 import { warnIfExtensionAway } from './info';
 
@@ -165,7 +166,7 @@ export async function jobCommand(
       if (json) printJson({ jobId: job.jobId, status: job.status });
       else
         note(
-          `job ${job.jobId} ${job.status}. A prompt already sent stays in ChatGPT; voyager job wait ${job.jobId} shows the end.`,
+          `job ${job.jobId} ${job.status}. A prompt already sent stays in ${SITE_LABELS[jobSite(job)]}; voyager job wait ${job.jobId} shows the end.`,
         );
       return EXIT.ok;
     }

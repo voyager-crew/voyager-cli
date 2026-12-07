@@ -1,10 +1,15 @@
 import { spawn } from 'node:child_process';
-import { mkdir, readFile, rm, stat, utimes, writeFile } from 'node:fs/promises';
+import { readFile, rm, stat, utimes, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 
-import { readLastConversation, recordLastConversation } from '../../src/state/lastConversation';
+import {
+  evictStaleLockIfMatching,
+  readLastConversation,
+  recordLastConversation,
+  releaseLockIfOwned,
+} from '../../src/state/lastConversation';
 import { tempHome } from '../helpers/server';
 
 const UUID = '01234567-89ab-cdef-0123-456789abcdef';
@@ -105,19 +110,17 @@ describe('lastConversation concurrency and locking', () => {
     }
   });
 
-  it('never evicts a lock held by a live PID even when mtime is >10s old, and recovers dead-PID locks', async () => {
+  it('never evicts live-PID or token-mismatched locks, and recovers dead-PID/corrupt locks', async () => {
     const paths = await tempHome();
     const sleeper = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 30_000)'], {
       stdio: 'ignore',
     });
     try {
       const lockPath = `${paths.lastConversation}.lock`;
-      await mkdir(lockPath, { recursive: true, mode: 0o700 });
-      const ownerPath = join(lockPath, 'owner');
-      await writeFile(ownerPath, `${sleeper.pid}:live-owner\n`, { mode: 0o600 });
+      const livePayload = `${JSON.stringify({ pid: sleeper.pid, token: 'live-token' })}\n`;
+      await writeFile(lockPath, livePayload, { mode: 0o600 });
       const past = new Date(Date.now() - 20_000);
       await utimes(lockPath, past, past);
-      await utimes(ownerPath, past, past);
 
       // Must NOT evict the live writer despite mtime being 20s old.
       await expect(
@@ -133,11 +136,20 @@ describe('lastConversation concurrency and locking', () => {
           { staleMs: 50, timeoutMs: 150 },
         ),
       ).rejects.toThrow(/timed out waiting/);
-      expect((await stat(lockPath)).isDirectory()).toBe(true);
-      expect(await readFile(ownerPath, 'utf8')).toBe(`${sleeper.pid}:live-owner\n`);
+      expect((await stat(lockPath)).isFile()).toBe(true);
+      expect(await readFile(lockPath, 'utf8')).toBe(livePayload);
 
-      // Dead-PID lock directory is recovered immediately.
-      await writeFile(ownerPath, '999999:dead-token\n', { mode: 0o600 });
+      // Release or stale-eviction with mismatched token must NEVER remove a replacement lock.
+      const replacementPayload = `${JSON.stringify({ pid: 999998, token: 'replacement-token' })}\n`;
+      await writeFile(lockPath, replacementPayload, { mode: 0o600 });
+      expect(await releaseLockIfOwned(lockPath, 'old-token')).toBe(false);
+      expect(await evictStaleLockIfMatching(lockPath, { token: 'old-token' })).toBe(false);
+      expect(await readFile(lockPath, 'utf8')).toBe(replacementPayload);
+
+      // Dead-PID lockfile is recovered cleanly.
+      await writeFile(lockPath, `${JSON.stringify({ pid: 999999, token: 'dead-token' })}\n`, {
+        mode: 0o600,
+      });
       await recordLastConversation(paths, {
         conversationId: 'gem-after-dead-lock',
         site: 'gemini',
@@ -149,8 +161,8 @@ describe('lastConversation concurrency and locking', () => {
         conversationId: 'gem-after-dead-lock',
       });
 
-      // Unparseable lock directory without owner is recovered only past grace period.
-      await mkdir(lockPath, { recursive: true, mode: 0o700 });
+      // Unparseable lockfile is recovered past grace period.
+      await writeFile(lockPath, 'corrupt-content', { mode: 0o600 });
       await utimes(lockPath, past, past);
       await recordLastConversation(paths, {
         conversationId: 'sess-after-corrupt-lock',
