@@ -119,7 +119,7 @@ async function run(ctx: JobContext, input: ReadInput): Promise<JobResult> {
         files,
         failedFiles,
         timings: { startedAt, finishedAt: Date.now() },
-        response: responseBlock(read, saved),
+        response: responseBlock(read, saved, site),
       },
     };
   });

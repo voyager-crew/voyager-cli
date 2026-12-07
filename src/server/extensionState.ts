@@ -66,6 +66,21 @@ export function policyFailure(
   return undefined;
 }
 
+function missingSiteSupport(site: BridgeSite): BridgeFailure {
+  return failure(
+    'unsupported-op',
+    `the connected Voyager extension does not support ${site}; update the Voyager extension`,
+    { site },
+  );
+}
+
+function hasExtensionCapabilities(state: {
+  readonly ops: ReadonlySet<OpName> | null;
+  readonly sites?: Readonly<Partial<Record<BridgeSite, SiteBridgeStatus>>> | null;
+}): boolean {
+  return state.ops !== null || (state.sites !== null && state.sites !== undefined);
+}
+
 /** Check site enablement, policy, and op availability for a single op call. */
 export function checkOpGate(
   state: {
@@ -97,6 +112,10 @@ export function checkOpGate(
     }
     return undefined;
   }
+  // Explicit Google AI sites must never fall back to legacy global ChatGPT ops/policy.
+  if (effectiveSite !== undefined && effectiveSite !== 'chatgpt') {
+    return hasExtensionCapabilities(state) ? missingSiteSupport(effectiveSite) : undefined;
+  }
   const refused = policyFailure(state.policy, op, effectiveSite);
   if (refused !== undefined) return refused;
   if (state.ops !== null && !state.ops.has(op)) {
@@ -121,18 +140,30 @@ export class ExtensionState {
   maxTasks: number | null = null;
   sites: Readonly<Partial<Record<BridgeSite, SiteBridgeStatus>>> | null = null;
 
+  private hasCapabilities(): boolean {
+    return this.ops !== null || this.sites !== null;
+  }
+
   siteStatus(site?: BridgeSite, op?: OpName): SiteBridgeStatus | undefined {
     const effective = resolveGateSite(this.sites, site, op);
     return effective === undefined ? undefined : this.sites?.[effective];
   }
 
   policyFor(site?: BridgeSite, op?: OpName): PolicyState | undefined {
-    return this.siteStatus(site, op)?.policy.state ?? this.policy?.state;
+    const effective = resolveGateSite(this.sites, site, op);
+    const siteStatus = effective === undefined ? undefined : this.sites?.[effective];
+    if (siteStatus !== undefined) return siteStatus.policy.state;
+    if (effective !== undefined && effective !== 'chatgpt') return undefined;
+    return this.policy?.state;
   }
 
   opNames(site?: BridgeSite, op?: OpName): ReadonlySet<OpName> | null {
-    const siteOps = this.siteStatus(site, op)?.ops;
-    if (siteOps !== undefined) return new Set(siteOps.map((entry) => entry.name));
+    const effective = resolveGateSite(this.sites, site, op);
+    const siteStatus = effective === undefined ? undefined : this.sites?.[effective];
+    if (siteStatus !== undefined) return new Set(siteStatus.ops.map((entry) => entry.name));
+    if (effective !== undefined && effective !== 'chatgpt') {
+      return this.hasCapabilities() ? new Set() : null;
+    }
     return this.ops === null ? null : new Set(this.ops.map((entry) => entry.name));
   }
 
@@ -148,6 +179,9 @@ export class ExtensionState {
         );
       }
       return policyFailure(siteStatus.policy.state, op, effective);
+    }
+    if (effective !== undefined && effective !== 'chatgpt') {
+      return this.hasCapabilities() ? missingSiteSupport(effective) : undefined;
     }
     return policyFailure(this.policy?.state, op, effective);
   }

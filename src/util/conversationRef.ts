@@ -32,7 +32,16 @@ const GEMINI_APP_PATH = /^(?:\/u\/[^/]+)?\/app\/([^/]+)\/?$/;
 const GEMINI_GEM_PATH = /^(?:\/u\/[^/]+)?\/gem\/([^/]+)(?:\/([^/]+))?\/?$/;
 const NOTEBOOK_PATH = /^(?:\/u\/[^/]+)?\/notebook\/([^/]+)\/?$/;
 const FLOW_PROJECT_PATH = /^(?:\/u\/[^/]+)?\/project\/([^/]+)\/?$/;
-const FLOWMUSIC_PATH = /^\/(?:(?:track|chat|c|song|project)\/)?([^/]+)\/?$/;
+const FLOWMUSIC_PREFIXED_PATH = /^\/(?:session|track|chat|c|song|project)\/([^/]+)\/?$/;
+const FLOWMUSIC_BARE_PATH = /^\/([^/]+)\/?$/;
+const FLOWMUSIC_RESERVED_SEGMENTS: ReadonlySet<string> = new Set([
+  'session',
+  'track',
+  'chat',
+  'c',
+  'song',
+  'project',
+]);
 
 const BARE_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const SAFE_ID = /^[A-Za-z0-9_-]{1,128}$/;
@@ -132,9 +141,16 @@ function fromSiteUrl(url: URL): ParsedConversationRef | undefined {
   }
 
   if (site === 'flowmusic') {
-    const match = FLOWMUSIC_PATH.exec(url.pathname);
-    const id = match ? decodePart(match[1]) : undefined;
-    return id !== undefined && usableId(id) ? { site, conversationId: id, url: href } : undefined;
+    const prefixed = FLOWMUSIC_PREFIXED_PATH.exec(url.pathname);
+    if (prefixed) {
+      const id = decodePart(prefixed[1]);
+      return id !== undefined && usableId(id) ? { site, conversationId: id, url: href } : undefined;
+    }
+    const bare = FLOWMUSIC_BARE_PATH.exec(url.pathname);
+    const id = bare ? decodePart(bare[1]) : undefined;
+    return id !== undefined && !FLOWMUSIC_RESERVED_SEGMENTS.has(id) && usableId(id)
+      ? { site, conversationId: id, url: href }
+      : undefined;
   }
 
   const notebook = NOTEBOOK_PATH.exec(url.pathname);
@@ -188,7 +204,7 @@ export function parseSiteConversationRef(
   const target = expectedSite ?? 'ChatGPT';
   throw failure(
     'bad-request',
-    `not a ${target} conversation: ${JSON.stringify(raw)}. Give a conversation link (chatgpt.com/c/<id>, gemini.google.com/app/<id>, flow.google.com/project/<uuid>, flowmusic.app/<id>, notebooklm.google.com/notebook/<uuid>) or id`,
+    `not a ${target} conversation: ${JSON.stringify(raw)}. Give a conversation link (chatgpt.com/c/<id>, gemini.google.com/app/<id>, flow.google.com/project/<uuid>, flowmusic.app/session/<id>, notebooklm.google.com/notebook/<uuid>) or id`,
   );
 }
 
