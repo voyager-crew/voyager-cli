@@ -7,18 +7,19 @@
 import { isBridgeSite, validateOpParams, type BridgeSite } from '@voyager-crew/bridge-protocol';
 import { randomBytes } from 'node:crypto';
 import { constants } from 'node:fs';
-import { mkdir, open, readFile, stat } from 'node:fs/promises';
-import { dirname } from 'node:path';
+import { mkdir, open, readFile, rename, rm, stat } from 'node:fs/promises';
+import { dirname, join } from 'node:path';
 
 import { isErrno, readJsonFile, removeFile, writeJsonAtomic } from '../util/files';
 import { isRecord } from '../util/isRecord';
 import type { StatePaths } from './paths';
 import { isAlive } from './singleInstance';
 
-const LOCK_STALE_MS = 10_000;
+const LOCK_GRACE_MS = 10_000;
 const LOCK_TIMEOUT_MS = 5_000;
 const LOCK_INITIAL_BACKOFF_MS = 5;
 const LOCK_MAX_BACKOFF_MS = 50;
+const OWNER_FILE = 'owner';
 
 const inProcessQueues = new Map<string, Promise<void>>();
 
@@ -59,52 +60,64 @@ async function withInProcessQueue<T>(key: string, fn: () => Promise<T>): Promise
   }
 }
 
-async function recoverStaleLock(lockPath: string, staleMs: number): Promise<boolean> {
+function parseLockPid(content: string): number | undefined {
+  const trimmed = content.trim();
+  if (trimmed === '') return undefined;
+  const colon = trimmed.indexOf(':');
+  const raw = colon > 0 ? trimmed.slice(0, colon) : trimmed;
+  const pid = Number(raw);
+  return Number.isInteger(pid) && pid > 0 ? pid : undefined;
+}
+
+async function classifyLock(
+  lockPath: string,
+  graceMs: number,
+): Promise<'missing' | 'live' | 'stale' | 'grace'> {
   let info;
   try {
     info = await stat(lockPath);
   } catch (error) {
-    return isErrno(error, 'ENOENT');
+    return isErrno(error, 'ENOENT') ? 'missing' : 'grace';
   }
-  let content = '';
+  const metadataPath = info.isDirectory() ? join(lockPath, OWNER_FILE) : lockPath;
+  let content: string | undefined;
   try {
-    content = (await readFile(lockPath, 'utf8')).trim();
+    content = await readFile(metadataPath, 'utf8');
   } catch (error) {
-    return isErrno(error, 'ENOENT');
+    if (isErrno(error, 'ENOENT') && !info.isDirectory()) return 'missing';
+    content = undefined;
   }
-  const colon = content.indexOf(':');
-  const pid = colon > 0 ? Number(content.slice(0, colon)) : Number(content);
-  const deadOwner = Number.isInteger(pid) && pid > 0 && pid !== process.pid && !isAlive(pid);
-  const expired = Date.now() - info.mtimeMs >= staleMs;
-  if (!deadOwner && !expired) return false;
-
-  // Re-check inode and mtime right before unlinking to avoid deleting a newly acquired lock.
-  try {
-    const latest = await stat(lockPath);
-    if (latest.ino !== info.ino || latest.mtimeMs !== info.mtimeMs) return false;
-    await removeFile(lockPath);
-    return true;
-  } catch (error) {
-    return isErrno(error, 'ENOENT');
+  if (content !== undefined) {
+    const pid = parseLockPid(content);
+    if (pid !== undefined) {
+      // Never evict a lock whose owning process is still alive, regardless of age.
+      return isAlive(pid) ? 'live' : 'stale';
+    }
   }
+  // Only unreadable/unparseable locks expire after a grace period.
+  return Date.now() - info.mtimeMs >= graceMs ? 'stale' : 'grace';
 }
 
-async function acquireFileLock(
-  lockPath: string,
-  options: RecordLockOptions = {},
-): Promise<() => Promise<void>> {
-  const staleMs = options.staleMs ?? LOCK_STALE_MS;
-  const timeoutMs = options.timeoutMs ?? LOCK_TIMEOUT_MS;
+async function evictByRename(lockPath: string): Promise<boolean> {
+  const staleTarget = `${lockPath}.stale.${process.pid}.${randomBytes(4).toString('hex')}`;
+  try {
+    await rename(lockPath, staleTarget);
+  } catch (error) {
+    return isErrno(error, 'ENOENT');
+  }
+  await rm(staleTarget, { recursive: true, force: true });
+  return true;
+}
+
+async function acquireRecoveryToken(
+  recoveryPath: string,
+  graceMs: number,
+): Promise<string | undefined> {
   const token = `${process.pid}:${randomBytes(6).toString('hex')}`;
-  const deadline = Date.now() + timeoutMs;
-  let backoffMs = LOCK_INITIAL_BACKOFF_MS;
-
-  await mkdir(dirname(lockPath), { recursive: true, mode: 0o700 });
-
-  while (true) {
+  for (let attempt = 0; attempt < 2; attempt += 1) {
     try {
       const handle = await open(
-        lockPath,
+        recoveryPath,
         constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL,
         0o600,
       );
@@ -113,10 +126,81 @@ async function acquireFileLock(
       } finally {
         await handle.close();
       }
+      return token;
+    } catch (error) {
+      if (!isErrno(error, 'EEXIST')) throw error;
+    }
+    const status = await classifyLock(recoveryPath, graceMs);
+    if (status === 'missing') continue;
+    if (status !== 'stale') return undefined;
+    await evictByRename(recoveryPath);
+  }
+  return undefined;
+}
+
+async function recoverStaleLock(lockPath: string, graceMs: number): Promise<boolean> {
+  const recoveryPath = `${lockPath}.recover`;
+  const token = await acquireRecoveryToken(recoveryPath, graceMs);
+  if (token === undefined) return false;
+  try {
+    const status = await classifyLock(lockPath, graceMs);
+    if (status === 'missing') return true;
+    if (status !== 'stale') return false;
+    return await evictByRename(lockPath);
+  } finally {
+    const current = await readFile(recoveryPath, 'utf8').catch(() => undefined);
+    if (current?.trim() === token) {
+      await removeFile(recoveryPath).catch(() => undefined);
+    }
+  }
+}
+
+async function writeOwnerMetadata(lockPath: string, ownerValue: string): Promise<void> {
+  const tmpOwner = join(lockPath, `.${OWNER_FILE}.${randomBytes(4).toString('hex')}.tmp`);
+  const handle = await open(
+    tmpOwner,
+    constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL,
+    0o600,
+  );
+  try {
+    await handle.writeFile(`${ownerValue}\n`);
+  } finally {
+    await handle.close();
+  }
+  await rename(tmpOwner, join(lockPath, OWNER_FILE));
+}
+
+async function acquireDirLock(
+  lockPath: string,
+  options: RecordLockOptions = {},
+): Promise<() => Promise<void>> {
+  const graceMs = options.staleMs ?? LOCK_GRACE_MS;
+  const timeoutMs = options.timeoutMs ?? LOCK_TIMEOUT_MS;
+  const ownerValue = `${process.pid}:${randomBytes(6).toString('hex')}`;
+  const deadline = Date.now() + timeoutMs;
+  let backoffMs = LOCK_INITIAL_BACKOFF_MS;
+
+  await mkdir(dirname(lockPath), { recursive: true, mode: 0o700 });
+
+  while (true) {
+    try {
+      await mkdir(lockPath, { mode: 0o700 });
+      try {
+        await writeOwnerMetadata(lockPath, ownerValue);
+      } catch (error) {
+        await rm(lockPath, { recursive: true, force: true }).catch(() => undefined);
+        throw error;
+      }
+      let released = false;
       return async () => {
+        if (released) return;
+        released = true;
         try {
-          const current = await readFile(lockPath, 'utf8');
-          if (current.trim() === token) await removeFile(lockPath);
+          const current = (await readFile(join(lockPath, OWNER_FILE), 'utf8')).trim();
+          if (current !== ownerValue) return;
+          const releasing = `${lockPath}.releasing.${process.pid}.${randomBytes(4).toString('hex')}`;
+          await rename(lockPath, releasing);
+          await rm(releasing, { recursive: true, force: true });
         } catch (error) {
           if (!isErrno(error, 'ENOENT')) throw error;
         }
@@ -125,7 +209,7 @@ async function acquireFileLock(
       if (!isErrno(error, 'EEXIST')) throw error;
     }
 
-    if (await recoverStaleLock(lockPath, staleMs)) continue;
+    if (await recoverStaleLock(lockPath, graceMs)) continue;
 
     const remaining = deadline - Date.now();
     if (remaining <= 0) {
@@ -143,7 +227,7 @@ async function withLock<T>(
   fn: () => Promise<T>,
 ): Promise<T> {
   return withInProcessQueue(targetPath, async () => {
-    const release = await acquireFileLock(`${targetPath}.lock`, options);
+    const release = await acquireDirLock(`${targetPath}.lock`, options);
     try {
       return await fn();
     } finally {

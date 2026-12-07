@@ -1,5 +1,5 @@
 import { spawn } from 'node:child_process';
-import { readFile, rm, utimes, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, rm, stat, utimes, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
@@ -100,34 +100,70 @@ describe('lastConversation concurrency and locking', () => {
       expect(stored.sites?.flowmusic?.conversationId).toBe('sess-proc-2');
       expect(stored.sites?.flow?.conversationId).toBe(FLOW_UUID);
       expect(stored.sites?.notebooklm?.conversationId).toBe(UUID);
+    } finally {
+      await rm(paths.home, { recursive: true, force: true });
+    }
+  });
 
+  it('never evicts a lock held by a live PID even when mtime is >10s old, and recovers dead-PID locks', async () => {
+    const paths = await tempHome();
+    const sleeper = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 30_000)'], {
+      stdio: 'ignore',
+    });
+    try {
       const lockPath = `${paths.lastConversation}.lock`;
-      await writeFile(lockPath, '999999:dead-token\n', { mode: 0o600 });
+      await mkdir(lockPath, { recursive: true, mode: 0o700 });
+      const ownerPath = join(lockPath, 'owner');
+      await writeFile(ownerPath, `${sleeper.pid}:live-owner\n`, { mode: 0o600 });
+      const past = new Date(Date.now() - 20_000);
+      await utimes(lockPath, past, past);
+      await utimes(ownerPath, past, past);
+
+      // Must NOT evict the live writer despite mtime being 20s old.
+      await expect(
+        recordLastConversation(
+          paths,
+          {
+            conversationId: 'should-wait',
+            site: 'gemini',
+            jobId: 'j-live',
+            command: 'ask',
+            at: 60,
+          },
+          { staleMs: 50, timeoutMs: 150 },
+        ),
+      ).rejects.toThrow(/timed out waiting/);
+      expect((await stat(lockPath)).isDirectory()).toBe(true);
+      expect(await readFile(ownerPath, 'utf8')).toBe(`${sleeper.pid}:live-owner\n`);
+
+      // Dead-PID lock directory is recovered immediately.
+      await writeFile(ownerPath, '999999:dead-token\n', { mode: 0o600 });
       await recordLastConversation(paths, {
         conversationId: 'gem-after-dead-lock',
         site: 'gemini',
         jobId: 'j-dead-lock',
         command: 'ask',
-        at: 60,
+        at: 70,
       });
       expect(await readLastConversation(paths, 'gemini')).toMatchObject({
         conversationId: 'gem-after-dead-lock',
       });
 
-      await writeFile(lockPath, `${process.pid}:expired-token\n`, { mode: 0o600 });
-      const past = new Date(Date.now() - 20_000);
+      // Unparseable lock directory without owner is recovered only past grace period.
+      await mkdir(lockPath, { recursive: true, mode: 0o700 });
       await utimes(lockPath, past, past);
       await recordLastConversation(paths, {
-        conversationId: 'sess-after-expired-lock',
+        conversationId: 'sess-after-corrupt-lock',
         site: 'flowmusic',
-        jobId: 'j-expired-lock',
+        jobId: 'j-corrupt-lock',
         command: 'ask',
-        at: 70,
+        at: 80,
       });
       expect(await readLastConversation(paths, 'flowmusic')).toMatchObject({
-        conversationId: 'sess-after-expired-lock',
+        conversationId: 'sess-after-corrupt-lock',
       });
     } finally {
+      sleeper.kill('SIGKILL');
       await rm(paths.home, { recursive: true, force: true });
     }
   });

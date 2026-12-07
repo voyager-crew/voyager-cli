@@ -24,7 +24,7 @@ import {
 } from '../plugins/api';
 import { CALL_PLUGIN } from '../plugins/callPlugin';
 import type { PluginRegistry } from '../plugins/registry';
-import { type ExtensionState } from '../server/extensionState';
+import { type ExtensionState, siteForCatalogHost } from '../server/extensionState';
 import type { LastConversation } from '../state/lastConversation';
 import { type StoredPluginState, withSerialUpdates } from '../state/pluginState';
 import { failure, toBridgeError } from '../util/errors';
@@ -108,7 +108,7 @@ export class JobRunner {
       throw failure('not-paired', 'no extension is paired; run `voyager pair`');
     }
     const op = plugin === CALL_PLUGIN && isOpName(command) ? command : undefined;
-    const site = jobSiteOf(input);
+    const site = jobSiteOf(input, op);
     const refused = this.deps.extension.siteFailure(site, op);
     if (refused !== undefined) throw refused;
     const available = this.deps.extension.opNames(site, op);
@@ -219,6 +219,7 @@ export class JobRunner {
 
   private context(job: JobRecord, controller: AbortController): JobContext {
     const { store, slot, extension, log } = this.deps;
+    const jobOp = job.plugin === CALL_PLUGIN && isOpName(job.command) ? job.command : undefined;
     const ops = createOpsClient({
       jobId: job.jobId,
       signal: controller.signal,
@@ -227,7 +228,7 @@ export class JobRunner {
       available: (site, op) => extension.opNames(site, op),
       policy: (site, op) => extension.policyFor(site, op),
       sites: () => extension.sites,
-      site: () => jobSiteOf(job.input),
+      site: () => jobSiteOf(job.input, jobOp),
       onStart: (op) => {
         if (op === 'turns.waitReply' && job.status === 'running')
           this.setStatus(job, 'waiting-reply');
@@ -332,8 +333,13 @@ export class JobRunner {
   }
 }
 
-function jobSiteOf(input: unknown): BridgeSite | undefined {
-  return isRecord(input) && isBridgeSite(input.site) ? input.site : undefined;
+function jobSiteOf(input: unknown, op?: OpName): BridgeSite | undefined {
+  if (!isRecord(input)) return undefined;
+  if (isBridgeSite(input.site)) return input.site;
+  if (op === 'catalog.refresh' && typeof input.host === 'string') {
+    return siteForCatalogHost(input.host);
+  }
+  return undefined;
 }
 
 /** The input is the client's JSON, unchecked: a key that cannot be read is no key. */

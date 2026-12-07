@@ -9,6 +9,7 @@ import {
   type SiteBridgeStatus,
 } from '@voyager-crew/bridge-protocol';
 
+import { siteForHostname } from '../util/conversationRef';
 import { type BridgeFailure, failure } from '../util/errors';
 
 export const SITE_HOSTS: Readonly<Record<BridgeSite, string>> = {
@@ -18,6 +19,11 @@ export const SITE_HOSTS: Readonly<Record<BridgeSite, string>> = {
   flowmusic: 'www.flowmusic.app',
   notebooklm: 'notebook.google.com',
 };
+
+/** Map a `catalog.refresh` host parameter to its canonical bridge site, if known. */
+export function siteForCatalogHost(host: string): BridgeSite | undefined {
+  return siteForHostname(host.trim());
+}
 
 export const SITE_LABELS: Readonly<Record<BridgeSite, string>> = {
   chatgpt: 'ChatGPT',
@@ -160,7 +166,17 @@ export class ExtensionState {
   opNames(site?: BridgeSite, op?: OpName): ReadonlySet<OpName> | null {
     const effective = resolveGateSite(this.sites, site, op);
     const siteStatus = effective === undefined ? undefined : this.sites?.[effective];
-    if (siteStatus !== undefined) return new Set(siteStatus.ops.map((entry) => entry.name));
+    if (siteStatus !== undefined) {
+      const ops = new Set(siteStatus.ops.map((entry) => entry.name));
+      if (
+        op !== undefined &&
+        isPolicyExemptOp(op) &&
+        this.ops?.some((entry) => entry.name === op) === true
+      ) {
+        ops.add(op);
+      }
+      return ops;
+    }
     if (effective !== undefined && effective !== 'chatgpt') {
       return this.hasCapabilities() ? new Set() : null;
     }

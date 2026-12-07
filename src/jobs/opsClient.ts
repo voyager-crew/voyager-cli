@@ -11,7 +11,7 @@ import {
 } from '@voyager-crew/bridge-protocol';
 
 import type { OpCallOptions, OpsClient } from '../plugins/api';
-import { checkOpGate } from '../server/extensionState';
+import { checkOpGate, siteForCatalogHost } from '../server/extensionState';
 import { failure } from '../util/errors';
 import { isRecord } from '../util/isRecord';
 import { type PageTurns, takesPageTurn } from './pageTurns';
@@ -98,8 +98,13 @@ export function createOpsClient(hooks: OpsClientHooks): OpsClient {
     ): Promise<OpResultMap[K]> {
       if (hooks.signal.aborted) throw failure('cancelled', 'job was cancelled');
       const rawParams = params as unknown;
-      const paramSite =
-        isRecord(rawParams) && isBridgeSite(rawParams.site) ? rawParams.site : undefined;
+      const paramSite = isRecord(rawParams)
+        ? isBridgeSite(rawParams.site)
+          ? rawParams.site
+          : op === 'catalog.refresh' && typeof rawParams.host === 'string'
+            ? siteForCatalogHost(rawParams.host)
+            : undefined
+        : undefined;
       if (op === 'conversation.open' && paramSite !== undefined) inferredSite = paramSite;
       const site = options.site ?? paramSite ?? hooks.site?.() ?? inferredSite;
       const refused = checkOpGate(

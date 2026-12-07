@@ -237,6 +237,35 @@ describe('what the extension offers', () => {
     expect(slot.poll(view([], { policy: 'stale', ops: new Set() }))).toBeUndefined();
     expect(await rejection(result)).toBe('policy-stale');
   });
+
+  it('does not resend an unacknowledged dispatched Google task to a ChatGPT-only poll', async () => {
+    const slot = new TaskSlot({ ackDeadlineMs: 1_000 });
+    const geminiResult = slot.run({
+      jobId: 'j-gemini',
+      op: 'composer.send',
+      params: { text: 'hello', site: 'gemini' },
+      deadlineMs: 5_000,
+    });
+    await tick();
+
+    const geminiView = view([], {
+      sites: {
+        gemini: {
+          enabled: true,
+          policy: { revision: 1, state: 'allowed' },
+          ops: [{ name: 'composer.send', v: 1 }],
+        },
+      },
+    });
+    const first = taskOf(slot.poll(geminiView));
+    expect(first.op).toBe('composer.send');
+
+    // A ChatGPT-only poll arrives while the task is still unacknowledged (`dispatched`).
+    const legacyChatGptView = view([], { sites: null });
+    expect(slot.poll(legacyChatGptView)).toBeUndefined();
+    expect(await rejection(geminiResult)).toBe('unsupported-op');
+    expect(slot.tasks()).toEqual([]);
+  });
 });
 
 describe('slots of jobs side by side', () => {
