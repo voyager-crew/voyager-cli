@@ -88,9 +88,11 @@ export async function chooseSiteModel(
   }
   const targetModel = hasModel
     ? options.model!
-    : options.site === 'gemini' && options.thinking !== undefined
-      ? 'auto'
-      : 'current';
+    : options.model === 'current'
+      ? 'current'
+      : options.site === 'gemini' && options.thinking !== undefined
+        ? 'auto'
+        : 'current';
   const selected = await ctx.ops.call('model.select', {
     target: {
       mode: options.mode === 'task' ? 'task' : 'chat',
