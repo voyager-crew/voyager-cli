@@ -169,7 +169,7 @@ async function poll(core: ServerCore, ctx: RouteContext): Promise<Reply> {
   const stillPaired = (): boolean => core.pairing.checkToken(token, ctx.origin) === 'ok';
   const view = {
     inflight: new Set(request.inflight.map((entry) => entry.taskId)),
-    ops: core.extension.opNames(),
+    ops: new Set(request.capabilities.ops.map((op) => op.name)),
     policy: request.policy.state,
     sites: core.extension.sites,
   };

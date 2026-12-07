@@ -226,7 +226,7 @@ function requiredOpsForAsk(input: AskInput): readonly OpName[] {
   if (input.tools !== undefined && input.tools.length > 0) ops.push('tools.select');
   const workspaceRef = input.notebook ?? input.project;
   if (workspaceRef !== undefined && projectIdIn(workspaceRef, site) === undefined) {
-    ops.push('project.list');
+    ops.push('project.list', 'project.open');
   }
   return ops;
 }

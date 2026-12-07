@@ -8,9 +8,9 @@ import {
   presentProjectResult,
   prepareProjectCommand,
   type ProjectInput,
+  requiredOpsForProject,
   runProjectCommand,
 } from '../project/actions';
-import { PROJECT_OPS } from '../project/ops';
 import type { ProjectSite } from '../project/resolve';
 
 const ALLOWED_SITES: readonly ProjectSite[] = ['notebooklm', 'gemini'];
@@ -20,7 +20,7 @@ const USAGE =
 export const notebookPlugin = definePlugin({
   name: 'notebook',
   apiVersion: 1,
-  requiresOps: ['conversation.open', 'conversation.close', ...PROJECT_OPS],
+  requiresOps: ['conversation.open', 'conversation.close'],
   commands: {
     notebook: {
       summary: 'NotebookLM / Gemini Notebooks: list, create, open, and manage source files',
@@ -50,6 +50,7 @@ export const notebookPlugin = definePlugin({
           allowedSites: ALLOWED_SITES,
           usage: USAGE,
         }),
+      requiredOps: requiredOpsForProject,
       conflictKey: (input: ProjectInput) =>
         input.action === 'create' || input.action === 'upload' || input.action === 'remove'
           ? `project changes ${input.site ?? 'notebooklm'}`

@@ -15,7 +15,7 @@ import { SITE_LABELS } from '../../src/server/extensionState';
 import type { StagedAttachment } from '../../src/util/attach/stage';
 import { failure } from '../../src/util/errors';
 import { callProjectOp } from '../project/ops';
-import { resolveProject } from '../project/resolve';
+import { projectIdIn, resolveProject } from '../project/resolve';
 import {
   inBridgeTab,
   openBridgeTab,
@@ -94,29 +94,30 @@ async function registerAll(
   return blobs;
 }
 
-async function buildOpenParams(
-  ctx: JobContext,
+function defaultWorkspaceName(prompt: string): string {
+  const singleLine = prompt
+    .replace(/[\r\n\0]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  const clipped = singleLine.slice(0, 60).trim();
+  return clipped === '' ? 'Voyager' : clipped;
+}
+
+function buildOpenParams(
   input: AskInput,
   site: BridgeSite,
-): Promise<ConversationOpenParams> {
+  directId: string | undefined,
+): ConversationOpenParams {
   const existing = input.conversationId;
   if (site === 'chatgpt') {
     return existing === undefined ? { new: true } : { conversationId: existing };
-  }
-  let notebookId: string | undefined;
-  let projectId: string | undefined;
-  const targetRef = input.notebook ?? input.project;
-  if (targetRef !== undefined) {
-    const resolved = await resolveProject(ctx, targetRef, site);
-    if (site === 'gemini') notebookId = resolved.projectId;
-    else projectId = resolved.projectId;
   }
   if (existing !== undefined) {
     return {
       site,
       conversationId: existing,
       ...(input.gemId === undefined ? {} : { gemId: input.gemId }),
-      ...(projectId === undefined ? {} : { projectId }),
+      ...(directId === undefined ? {} : { projectId: directId }),
     };
   }
   return {
@@ -124,8 +125,11 @@ async function buildOpenParams(
     new: true,
     ...(input.tempChat === true ? { tempChat: true } : {}),
     ...(input.gemId === undefined ? {} : { gemId: input.gemId }),
-    ...(notebookId === undefined ? {} : { notebookId }),
-    ...(projectId === undefined ? {} : { projectId }),
+    ...(directId === undefined
+      ? {}
+      : site === 'gemini'
+        ? { notebookId: directId }
+        : { projectId: directId }),
   };
 }
 
@@ -173,7 +177,10 @@ export async function runAsk(ctx: JobContext, input: AskInput): Promise<JobResul
   const attachments = input.attachments ?? [];
   const blobs = await registerAll(ctx, attachments);
   const existing = input.conversationId;
-  const openParams = await buildOpenParams(ctx, input, site);
+  const targetRef = site === 'chatgpt' ? input.project : (input.notebook ?? input.project);
+  const directId =
+    site !== 'chatgpt' && targetRef !== undefined ? projectIdIn(targetRef, site) : undefined;
+  const openParams = buildOpenParams(input, site, directId);
   const opened = await openBridgeTab(ctx, openParams, input.keepTab);
 
   return inBridgeTab(ctx, opened.tabId, input.keepTab, async () => {
@@ -184,6 +191,28 @@ export async function runAsk(ctx: JobContext, input: AskInput): Promise<JobResul
       const { projectId } = await resolveProject(ctx, input.project);
       const shown = await callProjectOp(ctx, 'project.open', { projectId, view: 'chat' });
       await ctx.checkpoint('project', { projectId, url: shown.url });
+    } else if (site !== 'chatgpt' && targetRef !== undefined && directId === undefined) {
+      const { projectId } = await resolveProject(ctx, targetRef, site);
+      const shown = await callProjectOp(
+        ctx,
+        'project.open',
+        { site, projectId, view: 'chat' },
+        { site },
+      );
+      await ctx.checkpoint('project', { projectId, url: shown.url });
+    } else if (
+      (site === 'flow' || site === 'notebooklm') &&
+      existing === undefined &&
+      targetRef === undefined &&
+      opened.ready.conversationId === null
+    ) {
+      const created = await callProjectOp(
+        ctx,
+        'project.create',
+        { site, name: defaultWorkspaceName(input.prompt) },
+        { site },
+      );
+      await ctx.checkpoint('project', { projectId: created.projectId, url: created.url });
     }
     const result = await askInTab(ctx, input, {
       site,

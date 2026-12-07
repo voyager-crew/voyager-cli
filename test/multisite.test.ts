@@ -420,8 +420,7 @@ describe('multi-site jobs across all 5 sites', () => {
     expect(
       fake.tasks.some(
         (task) =>
-          task.op === 'conversation.open' &&
-          (task.params as { projectId?: string }).projectId === UUID,
+          task.op === 'project.open' && (task.params as { projectId?: string }).projectId === UUID,
       ),
     ).toBe(true);
 

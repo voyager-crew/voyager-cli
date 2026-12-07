@@ -7,9 +7,9 @@ import {
   presentProjectResult,
   prepareProjectCommand,
   type ProjectInput,
+  requiredOpsForProject,
   runProjectCommand,
 } from './actions';
-import { PROJECT_OPS } from './ops';
 import type { ProjectSite } from './resolve';
 
 export type { ProjectInput };
@@ -21,7 +21,7 @@ const USAGE =
 export const projectPlugin = definePlugin({
   name: 'project',
   apiVersion: 1,
-  requiresOps: ['conversation.open', 'conversation.close', ...PROJECT_OPS],
+  requiresOps: ['conversation.open', 'conversation.close'],
   commands: {
     project: {
       summary: 'Projects/Notebooks: list, create, open, and list, upload or remove files',
@@ -51,6 +51,7 @@ export const projectPlugin = definePlugin({
           allowedSites: ALLOWED_SITES,
           usage: USAGE,
         }),
+      requiredOps: requiredOpsForProject,
       conflictKey: (input: ProjectInput) =>
         input.action === 'create' || input.action === 'upload' || input.action === 'remove'
           ? `project changes ${input.site ?? 'chatgpt'}`

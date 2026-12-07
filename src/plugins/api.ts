@@ -82,6 +82,8 @@ export interface OpsClient {
     params: OpParamsMap[K],
     options?: OpCallOptions,
   ): Promise<OpResultMap[K]>;
+  /** Whether the extension currently advertises `op` for the target site (true before first poll). */
+  supports(op: OpName, options?: OpCallOptions): boolean;
   /**
    * Keep the page turn across `work`, so no other job types or clicks in between
    * (model choice, attachments and the send that relies on them). Ops that only

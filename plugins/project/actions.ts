@@ -1,4 +1,4 @@
-import type { ProjectFile, ProjectView } from '@voyager-crew/bridge-protocol';
+import type { OpName, ProjectFile, ProjectView } from '@voyager-crew/bridge-protocol';
 
 import type {
   FinishedJob,
@@ -14,7 +14,7 @@ import { attachTimeoutMs } from '../ask/index';
 import { inBridgeTab, openBridgeTab } from '../shared/response';
 import { fingerprintOf, rememberUpload } from './fingerprints';
 import { callProjectOp } from './ops';
-import { inferProjectSite, type ProjectSite, resolveProject } from './resolve';
+import { inferProjectSite, projectIdIn, type ProjectSite, resolveProject } from './resolve';
 
 export const PROJECT_ACTIONS = ['list', 'create', 'open', 'files', 'upload', 'remove'] as const;
 export type ProjectAction = (typeof PROJECT_ACTIONS)[number];
@@ -36,6 +36,28 @@ export interface ProjectCommandConfig {
   readonly defaultSite: ProjectSite;
   readonly allowedSites: readonly ProjectSite[];
   readonly usage: string;
+}
+
+export function requiredOpsForProject(input: ProjectInput): readonly OpName[] {
+  const site = input.site ?? 'chatgpt';
+  const base: OpName[] = ['conversation.open', 'conversation.close'];
+  switch (input.action) {
+    case 'list':
+      return [...base, 'project.list'];
+    case 'create':
+      return [...base, 'project.create'];
+    case 'open': {
+      const needsList =
+        input.project !== undefined && projectIdIn(input.project, site) === undefined;
+      return needsList ? [...base, 'project.list', 'project.open'] : [...base, 'project.open'];
+    }
+    case 'files':
+      return [...base, 'project.files'];
+    case 'upload':
+      return [...base, 'project.upload'];
+    case 'remove':
+      return [...base, 'project.remove'];
+  }
 }
 
 function needArgs(argv: ParsedArgs, count: number, commandName: string, usage: string): string[] {
@@ -178,17 +200,28 @@ async function uploadFile(
   });
   const siteParam = site === 'chatgpt' ? {} : { site };
   const callOpt = site === 'chatgpt' ? undefined : { site };
-  await callProjectOp(ctx, 'project.open', { ...siteParam, projectId, view: 'sources' }, callOpt);
-  const { files } = await callProjectOp(ctx, 'project.files', { ...siteParam, projectId }, callOpt);
-  const known = await fingerprintOf(ctx.state, projectId, name);
-  const present = listed(files, name) > 0;
-  if (present && known?.sha256 === staged.sha256) {
-    return { outcome: 'unchanged', name, sha256: staged.sha256, files };
+  if (ctx.ops.supports('project.open', callOpt)) {
+    await callProjectOp(ctx, 'project.open', { ...siteParam, projectId, view: 'sources' }, callOpt);
   }
-  if (present) {
-    await callProjectOp(ctx, 'project.remove', { ...siteParam, projectId, name }, callOpt);
-    await rememberUpload(ctx.state, projectId, name, undefined);
-    await ctx.checkpoint('removed-old', { projectId, name });
+  let present = false;
+  let known: Awaited<ReturnType<typeof fingerprintOf>> | undefined;
+  if (ctx.ops.supports('project.files', callOpt)) {
+    const { files } = await callProjectOp(
+      ctx,
+      'project.files',
+      { ...siteParam, projectId },
+      callOpt,
+    );
+    known = await fingerprintOf(ctx.state, projectId, name);
+    present = listed(files, name) > 0;
+    if (present && known?.sha256 === staged.sha256) {
+      return { outcome: 'unchanged', name, sha256: staged.sha256, files };
+    }
+    if (present) {
+      await callProjectOp(ctx, 'project.remove', { ...siteParam, projectId, name }, callOpt);
+      await rememberUpload(ctx.state, projectId, name, undefined);
+      await ctx.checkpoint('removed-old', { projectId, name });
+    }
   }
   const uploaded = await callProjectOp(
     ctx,
@@ -232,14 +265,16 @@ async function act(
   }
   if (input.action === 'create') {
     const name = input.name ?? '';
-    const { projects } = await callProjectOp(ctx, 'project.list', siteParam, callOpt);
-    const same = projects.filter((project) => project.name === name);
-    if (same.length > 0) {
-      throw failure(
-        'bad-request',
-        `a project named ${JSON.stringify(name)} already exists (${same.map((project) => project.projectId).join(', ')}); not creating another`,
-        { ids: same.map((project) => project.projectId) },
-      );
+    if (ctx.ops.supports('project.list', callOpt)) {
+      const { projects } = await callProjectOp(ctx, 'project.list', siteParam, callOpt);
+      const same = projects.filter((project) => project.name === name);
+      if (same.length > 0) {
+        throw failure(
+          'bad-request',
+          `a project named ${JSON.stringify(name)} already exists (${same.map((project) => project.projectId).join(', ')}); not creating another`,
+          { ids: same.map((project) => project.projectId) },
+        );
+      }
     }
     const created = await callProjectOp(ctx, 'project.create', { ...siteParam, name }, callOpt);
     return { projectId: created.projectId, name: created.name, url: created.url };
@@ -265,7 +300,14 @@ async function act(
     };
   }
   if (input.action === 'files') {
-    await callProjectOp(ctx, 'project.open', { ...siteParam, projectId, view: 'sources' }, callOpt);
+    if (ctx.ops.supports('project.open', callOpt)) {
+      await callProjectOp(
+        ctx,
+        'project.open',
+        { ...siteParam, projectId, view: 'sources' },
+        callOpt,
+      );
+    }
     const { files } = await callProjectOp(
       ctx,
       'project.files',
@@ -279,7 +321,9 @@ async function act(
     return { project: named, ...(await uploadFile(ctx, site, projectId, input.upload)) };
   }
   const name = input.name ?? '';
-  await callProjectOp(ctx, 'project.open', { ...siteParam, projectId, view: 'sources' }, callOpt);
+  if (ctx.ops.supports('project.open', callOpt)) {
+    await callProjectOp(ctx, 'project.open', { ...siteParam, projectId, view: 'sources' }, callOpt);
+  }
   const removed = await callProjectOp(
     ctx,
     'project.remove',
