@@ -1,11 +1,11 @@
 ---
 name: voyager
-description: Ask ChatGPT through the person's own browser with the `voyager` CLI (Voyager Local Bridge). Use when the person wants ChatGPT's answer to a prompt, or a second opinion from ChatGPT, sent from this machine.
+description: Drive ChatGPT and Google AI web apps (Gemini Web, NotebookLM, Google Flow, Flow Music) through the person's own browser with the `voyager` CLI (Voyager Local Bridge). Use when the person wants an answer, Deep Research, NotebookLM Q&A, Flow asset read/download, or Flow Music generation sent through their logged-in browser subscription from this machine.
 ---
 
 # voyager
 
-`voyager` sends a prompt to ChatGPT in a tab the Voyager extension opens in the person's browser, waits for the reply, and saves it as `response.md`. It is their account and their usage, so every job is one deliberate send.
+`voyager` drives ChatGPT and Google AI web apps (`chatgpt`, `gemini`, `notebooklm`, `flow`, `flowmusic`) in a tab the Voyager extension opens in the person's browser, waits for the reply, and saves it as `response.md` (plus `thoughts.md` and downloaded `output/files/`). It uses their account and usage, so every job is one deliberate send.
 
 ## Ask
 
@@ -133,17 +133,12 @@ It prints a code like `1234-5678`. The person types it into the Voyager popup (C
 `voyager` also drives Google AI Pro/Ultra web apps when enabled in the Voyager extension (`--site` or auto-inferred from URL/flags, or `VOYAGER_SITE`):
 
 ```sh
-# Gemini (models: auto, hydrogen, 4-hydrogen, neon, 4-neon, carbon, 4-carbon, current)
-voyager ask --json --site gemini --model 4-hydrogen --thinking high --tool search --tool canvas --include-thoughts "Design a state machine"
+# Gemini (models: auto, hydrogen, 4-hydrogen, neon, 4-neon, carbon, 4-carbon, current; thinking: low, medium, high)
+voyager ask --json --site gemini --model hydrogen --thinking low --temp --include-thoughts "Design a state machine"
+voyager ask --json --site gemini --model 4-neon --thinking high --tool search --tool canvas --include-thoughts "Compare approaches"
 voyager ask --json --gem <gemId|url> --temp "Review this draft"
 voyager ask --json --site gemini --tool deep-research --auto-confirm-research "Survey recent papers on ..."
-
-# Google Flow (models: nano-banana-2.1, omni-1.2-flash, veo-3.1-lite; downloads media to files/)
-voyager ask --json --site flow --model veo-3.1-lite --media video --video-type frames --ratio 16:9 --duration 8s --count 1 "Sunrise over mountains"
-voyager ask --json --site flow --model nano-banana-2.1 --media image --ratio 1:1 --agent-mode "Minimalist geometric poster"
-
-# Flow Music (downloads audio/stems to files/)
-voyager ask --json --site flowmusic "Upbeat synthwave instrumental at 118 BPM"
+voyager project list --site gemini --json
 
 # NotebookLM & Gemini Notebooks
 voyager notebook list --json
@@ -152,6 +147,13 @@ voyager notebook upload --json "Paper Notes" ./paper.pdf
 voyager ask --json --notebook "Paper Notes" "Summarize the key findings"
 voyager ask --json --site gemini --notebook "Paper Notes" "Compare section 2 and 3"
 
+# Flow Music (generates tracks in /session/<id> and saves track summary/media to response.md & files/)
+voyager ask --json --site flowmusic "Warm lo-fi piano chill loop, 85 bpm, peaceful study vibe"
+
+# Google Flow (project management & reading/downloading generated assets)
+voyager project list --site flow --json
+voyager read --json https://flow.google.com/project/<uuid>
+
 # Multi-site read & per-site --continue
 voyager read --json https://gemini.google.com/app/<id> --include-thoughts
 voyager ask --json --site gemini --continue "Refine the second point"
@@ -159,11 +161,13 @@ voyager ask --json --site gemini --continue "Refine the second point"
 
 - `--continue` tracks the last succeeded conversation **per site** (`chatgpt`, `gemini`, `flow`, `flowmusic`, `notebooklm`), so `--site gemini --continue` never overwrites ChatGPT `--continue`.
 - `--include-thoughts` writes `thoughts.md` beside `response.md` and sets `thoughtsPath` in JSON when the site returns thoughts.
-- Media outputs (`--site flow`, `--site flowmusic`, Gemini generated images) are downloaded to `output/files/` just like ChatGPT file attachments.
+- `--temp` on Gemini opens Temporary Chat (stays at `/app` with `conversationId: "gemini-temp"`).
+- **Google Flow submit note**: `flow.google.com`'s Generate button requires a browser-trusted click (`event.isTrusted`), so use `voyager` for Flow project listing, opening/reading, and batch-downloading generated images (`voyager read <project-url>`), and use real browser input (e.g. `google-flow` / `ego-browser`) when triggering automated Flow generation.
+- **Media downloads**: generated images and audio are saved to `output/files/`; any redirected video host outside the extension's media allowlist is reported cleanly in `failedFiles` without failing the read.
 
 ## Other commands
 
-- `voyager job list | show <id> | cancel <id>`: cancelling stops Voyager from watching. A prompt already sent stays in ChatGPT.
+- `voyager job list | show <id> | cancel <id>`: cancelling stops Voyager from watching. A prompt already sent stays on the site.
 - `voyager commands --json`: plugin commands, and the ops the extension offers right now.
 - `voyager call <op> --params '<json>'`: one raw op, for debugging only. `files.download` saves the file in that job's `output/files/` and prints its `path`.
-- `voyager update [--json]`: only when the person asks. It may run `npm i -g @voyager-crew/cli@latest` and restart `voyager serve`; it refreshes the extension's page data and reports the extension's version. Exit 0 also when it only printed a command for the person to run.
+- `voyager update [--json]`: only when the person asks AND only on official npm installs (do NOT run `voyager update` on a local fork build, as it overwrites the local CLI with `@voyager-crew/cli@latest`).
