@@ -116,6 +116,42 @@ Before some app actions, such as writing a file to Drive, ChatGPT stops the repl
 you answer it. With Voyager 2.2.0 or later, pass `--approve-apps always` to have the extension click "Always allow" for you, or
 `--approve-apps once` for "Allow once". The card can come back after "Always allow".
 
+## Multi-site Google AI (Gemini / Flow / Flow Music / NotebookLM)
+
+Alongside ChatGPT, Voyager CLI can drive Google AI Pro/Ultra web apps through the same local bridge
+(using `--site`, inferred automatically from URLs/flags, or via `VOYAGER_SITE`):
+
+```sh
+# Gemini (models: auto / hydrogen / 4-hydrogen / neon / 4-neon / carbon / 4-carbon / current)
+voyager ask --site gemini --model 4-hydrogen --thinking high --tool search --tool canvas --include-thoughts "Design a state machine"
+voyager ask --gem <gemId|url> --temp "Review this draft"
+voyager ask --site gemini --tool deep-research --auto-confirm-research "Survey recent papers on ..."
+
+# Google Flow (project management and reading/downloading generated assets)
+voyager project list --site flow
+voyager read https://flow.google.com/project/<uuid>
+
+# Flow Music (audio and stems downloaded to files/)
+voyager ask --site flowmusic "118 BPM synthwave instrumental"
+voyager read https://www.flowmusic.app/session/<id>
+
+# NotebookLM & Gemini Notebooks
+voyager notebook list
+voyager notebook create "Paper Notes"
+voyager notebook upload "Paper Notes" ./paper.pdf
+voyager ask --notebook "Paper Notes" "Summarize the key findings"
+voyager ask --site gemini --notebook "Paper Notes" "Compare section 2 and 3"
+
+# Multi-site read & per-site --continue
+voyager read https://gemini.google.com/app/<id> --include-thoughts
+voyager ask --site gemini --continue "Add edge cases"
+```
+
+- `--continue` tracks the last succeeded conversation independently per site (`chatgpt`, `gemini`, `flow`, `flowmusic`, `notebooklm`).
+- `--include-thoughts` saves `thoughts.md` alongside `response.md` when the model returns thoughts.
+- **Google Flow note**: `flow.google.com`'s Generate button requires a trusted browser user gesture (`event.isTrusted`), so automated Flow generation submission is not supported; use `voyager` to list/open Flow projects and read/download generated assets (`voyager read <project-url>`), and trigger new Flow generations via real browser input.
+- `voyager status` shows the policy revision and available ops for each enabled site.
+
 ## Using it from an agent
 
 Claude Code, Codex and any other agent that can run shell commands can use Voyager CLI. Install

@@ -343,7 +343,7 @@ async function askInTab(
         finishedAt: Date.now(),
         waitMs: reply.elapsedMs,
       },
-      response: responseBlock(read, saved),
+      response: responseBlock(read, saved, site),
     },
   };
 }

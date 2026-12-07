@@ -18,6 +18,7 @@ import { askPlugin, type AskInput } from '../plugins/ask/index';
 import { notebookPlugin } from '../plugins/notebook/index';
 import { projectPlugin } from '../plugins/project/index';
 import { readPlugin } from '../plugins/read/index';
+import { externalContentNotice, presentResponse } from '../plugins/shared/response';
 import { parse, WAIT_OPTIONS } from '../src/cli/args';
 import { statusSiteLines } from '../src/cli/commands/info';
 import { submitWithFreshPolicy } from '../src/cli/policyRefresh';
@@ -137,6 +138,32 @@ describe('multi-site conversationRef parsing', () => {
       site: 'flowmusic',
       conversationId: 'song-99',
     });
+    expect(parseSiteConversationRef('https://www.flowmusic.app/session/sess_123?t=true')).toEqual({
+      site: 'flowmusic',
+      conversationId: 'sess_123',
+      url: 'https://www.flowmusic.app/session/sess_123?t=true',
+    });
+    expect(parseSiteConversationRef('https://flowmusic.app/session/sess-456/')).toEqual({
+      site: 'flowmusic',
+      conversationId: 'sess-456',
+      url: 'https://flowmusic.app/session/sess-456/',
+    });
+    expect(
+      parseSiteConversationRef('https://flowmusic.app/session/sess-789/?t=true&view=grid'),
+    ).toEqual({
+      site: 'flowmusic',
+      conversationId: 'sess-789',
+      url: 'https://flowmusic.app/session/sess-789/?t=true&view=grid',
+    });
+    expect(parseSiteConversationRef('https://gemini.google.com/app/abc_123/?hl=en')).toMatchObject({
+      site: 'gemini',
+      conversationId: 'abc_123',
+    });
+    expect(parseSiteConversationRef(`https://flow.google.com/project/${UUID}/`)).toMatchObject({
+      site: 'flow',
+      projectId: UUID,
+      conversationId: UUID,
+    });
     expect(
       parseSiteConversationRef(`https://notebooklm.google.com/notebook/${UUID}`),
     ).toMatchObject({
@@ -163,6 +190,13 @@ describe('multi-site conversationRef parsing', () => {
     expect(() => parseSiteConversationRef('https://flowmusic.app/..%2Fevil')).toThrow(
       BridgeFailure,
     );
+    expect(() => parseSiteConversationRef('https://www.flowmusic.app/session/..%2Fevil')).toThrow(
+      BridgeFailure,
+    );
+    expect(() => parseSiteConversationRef('https://www.flowmusic.app/session/')).toThrow(
+      BridgeFailure,
+    );
+    expect(() => parseSiteConversationRef('https://flowmusic.app/session')).toThrow(BridgeFailure);
   });
 });
 
@@ -342,6 +376,10 @@ describe('multi-site jobs across all 5 sites', () => {
 
     expect(job.status).toBe('succeeded');
     expect(job.result?.site).toBe('gemini');
+    expect((job.result?.response as { notice?: string } | undefined)?.notice).toBe(
+      externalContentNotice('gemini'),
+    );
+    expect(presentResponse(job).notes).toContain(externalContentNotice('gemini'));
     expect(await readFile(String(job.result?.thoughtsPath), 'utf8')).toBe(
       'Step 1: analyze\nStep 2: synthesize',
     );
@@ -391,6 +429,10 @@ describe('multi-site jobs across all 5 sites', () => {
     const flowJob = await submitAndFinish(t, 'ask', 'ask', flowInput);
     expect(flowJob.status).toBe('succeeded');
     expect(flowJob.result?.site).toBe('flow');
+    expect((flowJob.result?.response as { notice?: string } | undefined)?.notice).toBe(
+      externalContentNotice('flow'),
+    );
+    expect(presentResponse(flowJob).notes).toContain(externalContentNotice('flow'));
     expect(flowJob.result?.files).toHaveLength(1);
     expect((flowJob.result?.files as { name: string }[] | undefined)?.[0]?.name).toBe('render.mp4');
 
@@ -398,6 +440,10 @@ describe('multi-site jobs across all 5 sites', () => {
     const musicJob = await submitAndFinish(t, 'ask', 'ask', musicInput);
     expect(musicJob.status).toBe('succeeded');
     expect(musicJob.result?.site).toBe('flowmusic');
+    expect((musicJob.result?.response as { notice?: string } | undefined)?.notice).toBe(
+      externalContentNotice('flowmusic'),
+    );
+    expect(presentResponse(musicJob).notes).toContain(externalContentNotice('flowmusic'));
     expect((musicJob.result?.files as { name: string }[] | undefined)?.[0]?.name).toBe('track.mp3');
     expect(fake.protocolErrors).toEqual([]);
   });
@@ -417,6 +463,9 @@ describe('multi-site jobs across all 5 sites', () => {
     const askJob = await submitAndFinish(t, 'ask', 'ask', askInput);
     expect(askJob.status).toBe('succeeded');
     expect(askJob.result?.site).toBe('notebooklm');
+    expect((askJob.result?.response as { notice?: string } | undefined)?.notice).toBe(
+      externalContentNotice('notebooklm'),
+    );
     expect(
       fake.tasks.some(
         (task) =>
@@ -461,6 +510,9 @@ describe('multi-site jobs across all 5 sites', () => {
     const readJob = await submitAndFinish(t, 'read', 'read', readInput);
     expect(readJob.status).toBe('succeeded');
     expect(readJob.result?.site).toBe('gemini');
+    expect((readJob.result?.response as { notice?: string } | undefined)?.notice).toBe(
+      externalContentNotice('gemini'),
+    );
     expect(readJob.result?.thoughtsPath).toBeTruthy();
   });
 });

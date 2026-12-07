@@ -110,12 +110,13 @@ voyager ask --site gemini --model 4-hydrogen --thinking high --tool search --too
 voyager ask --gem <gemId|url> --temp "帮我润色这段话"
 voyager ask --site gemini --tool deep-research --auto-confirm-research "调研一下..."
 
-# Google Flow（模型：nano-banana-2.1 / omni-1.2-flash / veo-3.1-lite，生成结果自动下载到 files/）
-voyager ask --site flow --model veo-3.1-lite --media video --video-type frames --ratio 16:9 --duration 8s "山巅日出延时摄影"
-voyager ask --site flow --model nano-banana-2.1 --media image --ratio 1:1 --count 2 --agent-mode "极简几何海报"
+# Google Flow（项目管理与读取/批量下载已生成素材）
+voyager project list --site flow
+voyager read https://flow.google.com/project/<uuid>
 
 # Flow Music（音频与分轨自动下载到 files/）
 voyager ask --site flowmusic "118 BPM 合成器浪潮纯音乐"
+voyager read https://www.flowmusic.app/session/<id>
 
 # NotebookLM 与 Gemini 笔记本
 voyager notebook list
@@ -131,6 +132,7 @@ voyager ask --site gemini --continue "补充一下边界情况"
 
 - `--continue` 按站点独立记录最近一次成功的对话，各个站点互不覆盖。
 - `--include-thoughts` 会在模型返回思考过程时在 `response.md` 旁保存 `thoughts.md`。
+- **Google Flow 说明**：`flow.google.com` 的生成按钮要求浏览器真实用户手势（`event.isTrusted`），因此自动化提交新生成任务不受支持；请使用 `voyager` 管理 Flow 项目与读取/下载已生成素材（`voyager read <项目链接>`），并在真实浏览器交互中触发新的 Flow 生成。
 - `voyager status` 会显示各个已启用站点的策略版本与可用操作数量。
 
 ## 给 agent 用
