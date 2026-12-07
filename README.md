@@ -167,7 +167,7 @@ up with `--chat` and the conversation id it got rather than `--continue`.
 
 One job runs at a time, unless you turn on **Run jobs in parallel** in the **Local bridge** card of
 the Voyager popup (a Voyager release later than 2.2.1) and choose there how many run at once, from
-2 to 10. Then that many jobs run side by side, each in its own ChatGPT tab, so several agents can
+2 to 10. Then that many jobs run side by side, each in its own browser tab on the target site, so several agents can
 ask at once and their replies are awaited together; typing and clicking still take turns. A job
 waits for its turn as long as the other job's step may take (a large upload, up to 10 minutes),
 and stops as busy (exit 5) before its own step only when that job is stuck past it. Two asks
@@ -183,8 +183,9 @@ reported it.
 
 - `ask`, `read`, `notebook`, and every `project` command open their own tab on the target AI site
   (ChatGPT, Gemini, Google Flow, Flow Music, or NotebookLM) and close it when they end, also after
-  a failure; pass `--keep-tab` to leave it open. If the site asks you to sign in or solve a
-  challenge, Voyager CLI stops, leaves that tab open and says so (exit 3); it never works around it.
+  a failure; pass `--keep-tab` to leave it open. Tabs that need a person to act stay open by
+  themselves: sign-in or a challenge (exit 3), and `send-unverified` (exit 2, when confirmation was
+  lost after send); Voyager CLI never works around them.
 - The extension refuses jobs while its page data is missing or over 24 hours old (`policy-stale`).
   Commands then refresh it once from voyager.nagi.fun and go on; if that fails, they stop before
   sending anything and say why. `voyager call catalog.refresh` tries again.

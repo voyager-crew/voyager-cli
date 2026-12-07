@@ -7,7 +7,7 @@
 import { isBridgeSite, validateOpParams, type BridgeSite } from '@voyager-crew/bridge-protocol';
 import { randomBytes } from 'node:crypto';
 import { constants } from 'node:fs';
-import { mkdir, open, readFile, rename, rm, stat } from 'node:fs/promises';
+import { link, mkdir, open, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 
 import { isErrno, readJsonFile, removeFile, writeJsonAtomic } from '../util/files';
@@ -20,6 +20,7 @@ const LOCK_TIMEOUT_MS = 5_000;
 const LOCK_INITIAL_BACKOFF_MS = 5;
 const LOCK_MAX_BACKOFF_MS = 50;
 const OWNER_FILE = 'owner';
+const LINK_FALLBACK_ERRNOS: ReadonlySet<string> = new Set(['EXDEV', 'EPERM', 'ENOSYS']);
 
 const inProcessQueues = new Map<string, Promise<void>>();
 
@@ -35,6 +36,11 @@ export interface LastConversation {
 export interface RecordLockOptions {
   readonly staleMs?: number;
   readonly timeoutMs?: number;
+}
+
+interface LockOwner {
+  readonly pid?: number;
+  readonly token?: string;
 }
 
 function delay(ms: number): Promise<void> {
@@ -60,50 +66,179 @@ async function withInProcessQueue<T>(key: string, fn: () => Promise<T>): Promise
   }
 }
 
-function parseLockPid(content: string): number | undefined {
+function parseLockOwner(content: string): LockOwner | undefined {
   const trimmed = content.trim();
   if (trimmed === '') return undefined;
+  if (trimmed.startsWith('{')) {
+    try {
+      const parsed = JSON.parse(trimmed) as unknown;
+      if (!isRecord(parsed)) return undefined;
+      const pid =
+        typeof parsed.pid === 'number' && Number.isInteger(parsed.pid) && parsed.pid > 0
+          ? parsed.pid
+          : undefined;
+      const token =
+        typeof parsed.token === 'string' && parsed.token !== '' ? parsed.token : undefined;
+      return pid === undefined && token === undefined ? undefined : { pid, token };
+    } catch {
+      return undefined;
+    }
+  }
   const colon = trimmed.indexOf(':');
-  const raw = colon > 0 ? trimmed.slice(0, colon) : trimmed;
-  const pid = Number(raw);
-  return Number.isInteger(pid) && pid > 0 ? pid : undefined;
+  if (colon > 0) {
+    const pid = Number(trimmed.slice(0, colon));
+    const token = trimmed.slice(colon + 1);
+    return Number.isInteger(pid) && pid > 0
+      ? { pid, ...(token === '' ? {} : { token }) }
+      : undefined;
+  }
+  const pid = Number(trimmed);
+  return Number.isInteger(pid) && pid > 0 ? { pid } : undefined;
 }
 
-async function classifyLock(
-  lockPath: string,
-  graceMs: number,
-): Promise<'missing' | 'live' | 'stale' | 'grace'> {
+async function readLockSnapshot(lockPath: string): Promise<
+  | {
+      readonly kind: 'missing';
+    }
+  | {
+      readonly kind: 'present';
+      readonly isDirectory: boolean;
+      readonly ino: number;
+      readonly mtimeMs: number;
+      readonly content: string | undefined;
+      readonly owner: LockOwner | undefined;
+    }
+> {
   let info;
   try {
     info = await stat(lockPath);
   } catch (error) {
-    return isErrno(error, 'ENOENT') ? 'missing' : 'grace';
+    if (isErrno(error, 'ENOENT')) return { kind: 'missing' };
+    throw error;
   }
   const metadataPath = info.isDirectory() ? join(lockPath, OWNER_FILE) : lockPath;
   let content: string | undefined;
   try {
     content = await readFile(metadataPath, 'utf8');
   } catch (error) {
-    if (isErrno(error, 'ENOENT') && !info.isDirectory()) return 'missing';
+    if (isErrno(error, 'ENOENT') && !info.isDirectory()) return { kind: 'missing' };
     content = undefined;
   }
-  if (content !== undefined) {
-    const pid = parseLockPid(content);
-    if (pid !== undefined) {
-      // Never evict a lock whose owning process is still alive, regardless of age.
-      return isAlive(pid) ? 'live' : 'stale';
-    }
-  }
-  // Only unreadable/unparseable locks expire after a grace period.
-  return Date.now() - info.mtimeMs >= graceMs ? 'stale' : 'grace';
+  const owner = content === undefined ? undefined : parseLockOwner(content);
+  return {
+    kind: 'present',
+    isDirectory: info.isDirectory(),
+    ino: info.ino,
+    mtimeMs: info.mtimeMs,
+    content,
+    owner,
+  };
 }
 
-async function evictByRename(lockPath: string): Promise<boolean> {
+function classifySnapshot(
+  snapshot: Exclude<Awaited<ReturnType<typeof readLockSnapshot>>, { kind: 'missing' }>,
+  graceMs: number,
+): 'live' | 'stale' | 'grace' {
+  const pid = snapshot.owner?.pid;
+  if (pid !== undefined) {
+    // Never evict a lock whose owning process is still alive, regardless of age.
+    return isAlive(pid) ? 'live' : 'stale';
+  }
+  return Date.now() - snapshot.mtimeMs >= graceMs ? 'stale' : 'grace';
+}
+
+function anyErrno(error: unknown, codes: ReadonlySet<string>): boolean {
+  return error instanceof Error && codes.has(String((error as NodeJS.ErrnoException).code ?? ''));
+}
+
+async function publishAtomicLock(
+  lockPath: string,
+  ownerJson: string,
+  token: string,
+): Promise<boolean> {
+  const tmpPath = `${lockPath}.tmp.${process.pid}.${token}`;
+  const handle = await open(
+    tmpPath,
+    constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL,
+    0o600,
+  );
+  try {
+    await handle.writeFile(ownerJson);
+  } finally {
+    await handle.close();
+  }
+  try {
+    await link(tmpPath, lockPath);
+    return true;
+  } catch (error) {
+    if (isErrno(error, 'EEXIST')) return false;
+    if (anyErrno(error, LINK_FALLBACK_ERRNOS)) {
+      try {
+        await writeFile(lockPath, ownerJson, { flag: 'wx', mode: 0o600 });
+        return true;
+      } catch (wxError) {
+        if (isErrno(wxError, 'EEXIST')) return false;
+        throw wxError;
+      }
+    }
+    throw error;
+  } finally {
+    await removeFile(tmpPath).catch(() => undefined);
+  }
+}
+
+/** Release `lockPath` only when its owner payload matches `expectedToken`. */
+export async function releaseLockIfOwned(
+  lockPath: string,
+  expectedToken: string,
+): Promise<boolean> {
+  const snapshot = await readLockSnapshot(lockPath).catch(() => ({ kind: 'missing' as const }));
+  if (snapshot.kind === 'missing' || snapshot.owner?.token !== expectedToken) return false;
+  const releasing = `${lockPath}.releasing.${process.pid}.${randomBytes(4).toString('hex')}`;
+  try {
+    await rename(lockPath, releasing);
+  } catch (error) {
+    return isErrno(error, 'ENOENT');
+  }
+  const moved = await readLockSnapshot(releasing).catch(() => ({ kind: 'missing' as const }));
+  if (moved.kind === 'present' && moved.owner?.token !== expectedToken) {
+    // Only possible if an external actor swapped the path mid-rename: restore instead of deleting.
+    await rename(releasing, lockPath).catch(() => undefined);
+    return false;
+  }
+  await rm(releasing, { recursive: true, force: true });
+  return true;
+}
+
+/**
+ * Evict a verified stale lock via atomic rename only if it still matches the
+ * expected token/inode, so a replacement lock can never be removed.
+ */
+export async function evictStaleLockIfMatching(
+  lockPath: string,
+  expected: { readonly token?: string; readonly ino?: number; readonly graceMs?: number },
+): Promise<boolean> {
+  const graceMs = expected.graceMs ?? LOCK_GRACE_MS;
+  const snapshot = await readLockSnapshot(lockPath).catch(() => ({ kind: 'missing' as const }));
+  if (snapshot.kind === 'missing') return true;
+  if (expected.ino !== undefined && snapshot.ino !== expected.ino) return false;
+  if (expected.token !== undefined && snapshot.owner?.token !== expected.token) return false;
+  if (classifySnapshot(snapshot, graceMs) !== 'stale') return false;
+
   const staleTarget = `${lockPath}.stale.${process.pid}.${randomBytes(4).toString('hex')}`;
   try {
     await rename(lockPath, staleTarget);
   } catch (error) {
     return isErrno(error, 'ENOENT');
+  }
+  const moved = await readLockSnapshot(staleTarget).catch(() => ({ kind: 'missing' as const }));
+  if (
+    moved.kind === 'present' &&
+    ((expected.token !== undefined && moved.owner?.token !== expected.token) ||
+      (expected.ino !== undefined && moved.ino !== expected.ino))
+  ) {
+    await rename(staleTarget, lockPath).catch(() => undefined);
+    return false;
   }
   await rm(staleTarget, { recursive: true, force: true });
   return true;
@@ -113,100 +248,65 @@ async function acquireRecoveryToken(
   recoveryPath: string,
   graceMs: number,
 ): Promise<string | undefined> {
-  const token = `${process.pid}:${randomBytes(6).toString('hex')}`;
+  const token = randomBytes(12).toString('hex');
+  const ownerJson = `${JSON.stringify({ pid: process.pid, token })}\n`;
   for (let attempt = 0; attempt < 2; attempt += 1) {
-    try {
-      const handle = await open(
-        recoveryPath,
-        constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL,
-        0o600,
-      );
-      try {
-        await handle.writeFile(`${token}\n`);
-      } finally {
-        await handle.close();
-      }
-      return token;
-    } catch (error) {
-      if (!isErrno(error, 'EEXIST')) throw error;
-    }
-    const status = await classifyLock(recoveryPath, graceMs);
-    if (status === 'missing') continue;
-    if (status !== 'stale') return undefined;
-    await evictByRename(recoveryPath);
+    if (await publishAtomicLock(recoveryPath, ownerJson, token)) return token;
+    const snapshot = await readLockSnapshot(recoveryPath).catch(() => ({
+      kind: 'missing' as const,
+    }));
+    if (snapshot.kind === 'missing') continue;
+    if (classifySnapshot(snapshot, graceMs) !== 'stale') return undefined;
+    await evictStaleLockIfMatching(recoveryPath, {
+      token: snapshot.owner?.token,
+      ino: snapshot.ino,
+      graceMs,
+    });
   }
   return undefined;
 }
 
 async function recoverStaleLock(lockPath: string, graceMs: number): Promise<boolean> {
   const recoveryPath = `${lockPath}.recover`;
-  const token = await acquireRecoveryToken(recoveryPath, graceMs);
-  if (token === undefined) return false;
+  const recoveryToken = await acquireRecoveryToken(recoveryPath, graceMs);
+  if (recoveryToken === undefined) return false;
   try {
-    const status = await classifyLock(lockPath, graceMs);
-    if (status === 'missing') return true;
-    if (status !== 'stale') return false;
-    return await evictByRename(lockPath);
+    const snapshot = await readLockSnapshot(lockPath).catch(() => ({
+      kind: 'missing' as const,
+    }));
+    if (snapshot.kind === 'missing') return true;
+    if (classifySnapshot(snapshot, graceMs) !== 'stale') return false;
+    return await evictStaleLockIfMatching(lockPath, {
+      token: snapshot.owner?.token,
+      ino: snapshot.ino,
+      graceMs,
+    });
   } finally {
-    const current = await readFile(recoveryPath, 'utf8').catch(() => undefined);
-    if (current?.trim() === token) {
-      await removeFile(recoveryPath).catch(() => undefined);
-    }
+    await releaseLockIfOwned(recoveryPath, recoveryToken).catch(() => undefined);
   }
 }
 
-async function writeOwnerMetadata(lockPath: string, ownerValue: string): Promise<void> {
-  const tmpOwner = join(lockPath, `.${OWNER_FILE}.${randomBytes(4).toString('hex')}.tmp`);
-  const handle = await open(
-    tmpOwner,
-    constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL,
-    0o600,
-  );
-  try {
-    await handle.writeFile(`${ownerValue}\n`);
-  } finally {
-    await handle.close();
-  }
-  await rename(tmpOwner, join(lockPath, OWNER_FILE));
-}
-
-async function acquireDirLock(
+async function acquireFileLock(
   lockPath: string,
   options: RecordLockOptions = {},
 ): Promise<() => Promise<void>> {
   const graceMs = options.staleMs ?? LOCK_GRACE_MS;
   const timeoutMs = options.timeoutMs ?? LOCK_TIMEOUT_MS;
-  const ownerValue = `${process.pid}:${randomBytes(6).toString('hex')}`;
+  const token = randomBytes(12).toString('hex');
+  const ownerJson = `${JSON.stringify({ pid: process.pid, token })}\n`;
   const deadline = Date.now() + timeoutMs;
   let backoffMs = LOCK_INITIAL_BACKOFF_MS;
 
   await mkdir(dirname(lockPath), { recursive: true, mode: 0o700 });
 
   while (true) {
-    try {
-      await mkdir(lockPath, { mode: 0o700 });
-      try {
-        await writeOwnerMetadata(lockPath, ownerValue);
-      } catch (error) {
-        await rm(lockPath, { recursive: true, force: true }).catch(() => undefined);
-        throw error;
-      }
+    if (await publishAtomicLock(lockPath, ownerJson, token)) {
       let released = false;
       return async () => {
         if (released) return;
         released = true;
-        try {
-          const current = (await readFile(join(lockPath, OWNER_FILE), 'utf8')).trim();
-          if (current !== ownerValue) return;
-          const releasing = `${lockPath}.releasing.${process.pid}.${randomBytes(4).toString('hex')}`;
-          await rename(lockPath, releasing);
-          await rm(releasing, { recursive: true, force: true });
-        } catch (error) {
-          if (!isErrno(error, 'ENOENT')) throw error;
-        }
+        await releaseLockIfOwned(lockPath, token);
       };
-    } catch (error) {
-      if (!isErrno(error, 'EEXIST')) throw error;
     }
 
     if (await recoverStaleLock(lockPath, graceMs)) continue;
@@ -227,7 +327,7 @@ async function withLock<T>(
   fn: () => Promise<T>,
 ): Promise<T> {
   return withInProcessQueue(targetPath, async () => {
-    const release = await acquireDirLock(`${targetPath}.lock`, options);
+    const release = await acquireFileLock(`${targetPath}.lock`, options);
     try {
       return await fn();
     } finally {

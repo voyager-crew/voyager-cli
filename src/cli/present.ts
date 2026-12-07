@@ -15,7 +15,7 @@ export function untrustedNoticeFor(site: BridgeSite = 'chatgpt'): string {
 /** Results that may hold text from the page carry this, in JSON and on stderr. */
 export const UNTRUSTED_NOTICE = untrustedNoticeFor('chatgpt');
 
-function jobSite(job: JobDetail): BridgeSite {
+export function jobSite(job: JobDetail): BridgeSite {
   if (isBridgeSite(job.site)) return job.site;
   if (isBridgeSite(job.result?.site)) return job.result.site;
   for (const key of ['sent', 'project', 'opened'] as const) {
