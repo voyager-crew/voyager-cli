@@ -4,7 +4,12 @@
  * limits. JSON keeps ChatGPT's raw values and adds `tier`, read from them by
  * `accountTier` (never from the display name, which says "Pro" for $100 and $200).
  */
-import { type AccountPlan, type AccountTier, accountTier } from '@voyager-crew/bridge-protocol';
+import {
+  type AccountPlan,
+  type AccountTier,
+  accountTier,
+  type BridgeSite,
+} from '@voyager-crew/bridge-protocol';
 
 export const ACCOUNT_NOT_OBSERVED = 'not-observed-yet';
 
@@ -19,6 +24,14 @@ export function accountJson(account: AccountPlan | null | undefined): {
   return account
     ? { account: { ...account, tier: accountTier(account) } }
     : { account: null, accountNote: ACCOUNT_NOT_OBSERVED };
+}
+
+/** ChatGPT `account` metadata for job JSON output; omitted on non-ChatGPT Google AI sites. */
+export function accountJsonForSite(
+  site: BridgeSite,
+  account: AccountPlan | null | undefined,
+): { readonly account?: ShownAccount | null; readonly accountNote?: string } {
+  return site === 'chatgpt' ? accountJson(account) : {};
 }
 
 const TIER_NAMES: Readonly<Record<Exclude<AccountTier, 'unknown'>, string>> = {

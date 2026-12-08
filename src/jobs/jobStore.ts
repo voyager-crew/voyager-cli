@@ -206,7 +206,9 @@ export class JobStore {
       ...(job.result === undefined ? {} : { result: job.result }),
       checkpoints: job.checkpoints,
       outputDir: this.outputDir(job.jobId),
-      ...(job.account === undefined ? {} : { account: job.account }),
+      ...((site ?? 'chatgpt') === 'chatgpt' && job.account !== undefined
+        ? { account: job.account }
+        : {}),
     };
   }
 

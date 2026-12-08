@@ -61,7 +61,7 @@ usage:
 
 each job opens its own browser tab and closes it when it ends, also after a failure,
 unless --keep-tab; one you need to look at (sign-in, an unconfirmed send) stays open
-results name the ChatGPT plan the pages last showed (JSON: account; may trail a change)
+ChatGPT results name the ChatGPT plan the pages last showed (JSON: account; may trail a change)
 exit codes: 0 ok, 2 failed (data), 3 needs a person, 4 wait timed out (job continues),
             5 busy (one job at a time, unless parallel jobs are on in the Voyager popup),
             6 transient/detached/reply-stalled, 7 not paired or extension offline
