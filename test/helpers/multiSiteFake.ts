@@ -35,6 +35,7 @@ export function defaultMultiSites(): Partial<Record<BridgeSite, SiteBridgeStatus
 
 export interface MultiSiteState {
   currentSite: BridgeSite;
+  currentMode: 'chat' | 'task';
   readonly notebooks: Record<string, { projectId: string; name: string; files: string[] }[]>;
 }
 
@@ -47,6 +48,7 @@ export function createMultiSiteHandlers(initial: Partial<MultiSiteState> = {}): 
 } {
   const state: MultiSiteState = {
     currentSite: initial.currentSite ?? 'chatgpt',
+    currentMode: initial.currentMode ?? 'chat',
     notebooks: initial.notebooks ?? {
       notebooklm: [{ projectId: DEFAULT_NOTEBOOK_UUID, name: 'Paper Notes', files: ['a.pdf'] }],
       gemini: [{ projectId: DEFAULT_NOTEBOOK_UUID, name: 'Gemini Notebook', files: [] }],
@@ -99,11 +101,17 @@ export function createMultiSiteHandlers(initial: Partial<MultiSiteState> = {}): 
       const p = params as {
         site?: BridgeSite;
         conversationId?: string;
+        tempChat?: boolean;
         gemId?: string;
         notebookId?: string;
         projectId?: string;
       };
       state.currentSite = p.site ?? 'chatgpt';
+      const isGeminiNew = state.currentSite === 'gemini' && p.conversationId === undefined;
+      const mode = isGeminiNew && p.tempChat !== true ? 'task' : 'chat';
+      state.currentMode = mode;
+      const evidence =
+        isGeminiNew && p.tempChat === true ? { taskModeUnavailableReason: 'temporary-chat' } : {};
       const url =
         p.conversationId !== undefined
           ? convUrl(state.currentSite, p.conversationId)
@@ -116,21 +124,27 @@ export function createMultiSiteHandlers(initial: Partial<MultiSiteState> = {}): 
           url,
           conversationId: p.conversationId ?? null,
           loggedIn: true,
-          mode: 'chat',
-          evidence: {},
+          mode,
+          evidence,
         },
       };
     },
     'conversation.ready': (params) => {
-      const p = params as { ensureMode?: 'chat' | 'work' | 'task' };
-      const mode = p.ensureMode ?? 'chat';
+      const p = params as { ensureMode?: 'chat' | 'work' | 'task'; tempChat?: boolean };
+      const prevMode = state.currentMode;
+      const mode =
+        p.ensureMode ?? (state.currentSite === 'gemini' && p.tempChat !== true ? 'task' : 'chat');
+      state.currentMode = mode === 'task' ? 'task' : 'chat';
       return {
         url: `https://${SITE_HOSTS[state.currentSite]}/`,
         conversationId: null,
         loggedIn: true,
         mode,
-        ...(mode !== 'chat' ? { switchedMode: { from: 'chat', to: mode } } : {}),
-        evidence: {},
+        ...(mode !== prevMode ? { switchedMode: { from: prevMode, to: mode } } : {}),
+        evidence:
+          state.currentSite === 'gemini' && p.tempChat === true && p.ensureMode === undefined
+            ? { taskModeUnavailableReason: 'temporary-chat' }
+            : {},
       };
     },
     'conversation.close': () => ({ closed: true }),

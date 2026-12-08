@@ -350,7 +350,7 @@ describe('multi-site server gating, status, and policy refresh', () => {
 });
 
 describe('multi-site jobs across all 5 sites', () => {
-  it('runs Gemini ask with tools, thinking, mode, tempChat, autoConfirmResearch, and thoughts.md', async () => {
+  it('runs Gemini ask with tools, thinking, mode, autoConfirmResearch, and thoughts.md', async () => {
     const { t, fake } = await setupMultiSite();
     const input = await prepareAsk([
       '--site',
@@ -365,7 +365,6 @@ describe('multi-site jobs across all 5 sites', () => {
       'canvas',
       '--mode',
       'task',
-      '--temp',
       '--gem',
       'https://gemini.google.com/gem/gem_1',
       '--include-thoughts',
@@ -376,16 +375,21 @@ describe('multi-site jobs across all 5 sites', () => {
 
     expect(job.status).toBe('succeeded');
     expect(job.result?.site).toBe('gemini');
+    expect(job.result?.mode).toEqual({
+      requested: 'task',
+      observed: 'task',
+      fallback: false,
+    });
     expect((job.result?.response as { notice?: string } | undefined)?.notice).toBe(
       externalContentNotice('gemini'),
     );
     expect(presentResponse(job).notes).toContain(externalContentNotice('gemini'));
+    expect(presentResponse(job).notes.some((line) => line.startsWith('warning:'))).toBe(false);
     expect(await readFile(String(job.result?.thoughtsPath), 'utf8')).toBe(
       'Step 1: analyze\nStep 2: synthesize',
     );
     expect(fake.tasks.map((task) => task.op)).toEqual([
       'conversation.open',
-      'conversation.ready',
       'model.select',
       'tools.select',
       'composer.send',
@@ -396,15 +400,14 @@ describe('multi-site jobs across all 5 sites', () => {
     expect(fake.tasks[0]?.params).toEqual({
       site: 'gemini',
       new: true,
-      tempChat: true,
       gemId: 'gem_1',
     });
-    expect(fake.tasks[2]?.params).toEqual({
+    expect(fake.tasks[1]?.params).toEqual({
       target: { mode: 'task', model: '4-hydrogen', thinking: 'high' },
       capturePrevious: true,
     });
-    expect(fake.tasks[3]?.params).toEqual({ tools: ['search', 'canvas'] });
-    expect(fake.tasks[5]?.params).toMatchObject({ autoConfirmResearch: true });
+    expect(fake.tasks[2]?.params).toEqual({ tools: ['search', 'canvas'] });
+    expect(fake.tasks[4]?.params).toMatchObject({ autoConfirmResearch: true });
     expect(fake.protocolErrors).toEqual([]);
   });
 

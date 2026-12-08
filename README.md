@@ -149,6 +149,7 @@ voyager ask --site gemini --continue "Add edge cases"
 
 - `--continue` tracks the last succeeded conversation independently per site (`chatgpt`, `gemini`, `flow`, `flowmusic`, `notebooklm`).
 - `--include-thoughts` saves `thoughts.md` alongside `response.md` when the model returns thoughts.
+- New Gemini conversations default to **Task mode** (`--mode chat` switches to standard Chat mode). Because Gemini Temporary Chat (`--temp`) does not support Task mode, `--temp` without `--mode` falls back to Chat mode with an explicit fallback notice in CLI output and JSON (`mode.fallback: true`), while `--temp --mode task` fails fast with `mode-unavailable`.
 - **Google Flow note**: `flow.google.com`'s Generate button requires a trusted browser user gesture (`event.isTrusted`), so automated Flow generation submission is not supported; use `voyager` to list/open Flow projects and read/download generated assets (`voyager read <project-url>`), and trigger new Flow generations via real browser input.
 - `voyager status` shows the policy revision and available ops for each enabled site.
 

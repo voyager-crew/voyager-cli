@@ -161,7 +161,8 @@ voyager ask --json --site gemini --continue "Refine the second point"
 
 - `--continue` tracks the last succeeded conversation **per site** (`chatgpt`, `gemini`, `flow`, `flowmusic`, `notebooklm`), so `--site gemini --continue` never overwrites ChatGPT `--continue`.
 - `--include-thoughts` writes `thoughts.md` beside `response.md` and sets `thoughtsPath` in JSON when the site returns thoughts.
-- `--temp` on Gemini opens Temporary Chat (stays at `/app` with `conversationId: "gemini-temp"`).
+- New Gemini conversations default to **`task` mode** (`--mode chat` uses standard Chat mode). If Gemini cannot enter Task mode on a new conversation (for example when `--temp` is used, or the Task switcher is unavailable on the page), it falls back to `chat` mode and JSON output sets `mode: { requested: "task", observed: "chat", fallback: true, reason, notice }` (while `--temp --mode task` fails fast with `mode-unavailable`). **Whenever JSON output reports `mode.fallback === true`, you MUST tell the person that Gemini could not use Task mode and fell back to Chat mode, stating `mode.reason`.**
+- `--temp` on Gemini opens Temporary Chat (stays at `/app` with `conversationId: "gemini-temp"`), which does not support Task mode and therefore triggers the fallback notice when `--mode` is omitted.
 - **Google Flow submit note**: `flow.google.com`'s Generate button requires a browser-trusted click (`event.isTrusted`), so automated Flow generation submission is not supported; use `voyager` for Flow project listing, opening/reading, and batch-downloading generated assets (`voyager read <project-url>`), and trigger new Flow generations via real browser input.
 - **Media downloads**: generated images and audio are saved to `output/files/`; any redirected video host outside the extension's media allowlist is reported cleanly in `failedFiles` without failing the read.
 

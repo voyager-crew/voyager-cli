@@ -132,6 +132,7 @@ voyager ask --site gemini --continue "补充一下边界情况"
 
 - `--continue` 按站点独立记录最近一次成功的对话，各个站点互不覆盖。
 - `--include-thoughts` 会在模型返回思考过程时在 `response.md` 旁保存 `thoughts.md`。
+- 新的 Gemini 对话默认进入 **Task 模式**（加 `--mode chat` 可切回标准 Chat 模式）。由于 Gemini 临时对话（`--temp`）不支持 Task 模式，未指定 `--mode` 时 `--temp` 会回退到 Chat 模式并在终端输出和 JSON（`mode.fallback: true`）中给出明确回退提示；同时传 `--temp --mode task` 会直接以 `mode-unavailable` 失败。
 - **Google Flow 说明**：`flow.google.com` 的生成按钮要求浏览器真实用户手势（`event.isTrusted`），因此自动化提交新生成任务不受支持；请使用 `voyager` 管理 Flow 项目与读取/下载已生成素材（`voyager read <项目链接>`），并在真实浏览器交互中触发新的 Flow 生成。
 - `voyager status` 会显示各个已启用站点的策略版本与可用操作数量。
 

@@ -39,11 +39,11 @@ export const ASK_MULTI_SITE_OPTIONS: Readonly<Record<string, OptionDef>> = {
   },
   mode: {
     type: 'string',
-    summary: 'conversation mode: chat or task',
+    summary: 'conversation mode: chat or task (new Gemini chats default to task)',
   },
   temp: {
     type: 'boolean',
-    summary: 'open a temporary chat (Gemini)',
+    summary: 'open a temporary chat (Gemini; falls back to chat mode with a notice)',
   },
   gem: {
     type: 'string',
