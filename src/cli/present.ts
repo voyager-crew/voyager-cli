@@ -5,7 +5,7 @@ import type { PluginRegistry } from '../plugins/registry';
 import { SITE_LABELS } from '../server/extensionState';
 import { inferSiteFromUrl } from '../util/conversationRef';
 import { isRecord } from '../util/isRecord';
-import { accountJson, describeAccount } from './accountPlan';
+import { accountJsonForSite, describeAccount } from './accountPlan';
 import { exitForJob } from './exitCodes';
 import { note, printJson, printLine } from './output';
 
@@ -56,11 +56,11 @@ export function presentJob(job: JobDetail, registry: PluginRegistry, json: boole
       status: job.status,
       ...job.result,
       ...(job.error === undefined ? {} : { error: job.error }),
-      ...accountJson(job.account),
+      ...accountJsonForSite(site, job.account),
     });
     return code;
   }
-  note(describeAccount(job.account));
+  if (site === 'chatgpt') note(describeAccount(job.account));
   if (job.status === 'succeeded') {
     const present = registry.command(job.plugin, job.command)?.present;
     if (present !== undefined) {

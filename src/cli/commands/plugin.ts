@@ -96,6 +96,7 @@ export async function pluginCommand(
       json: args.options.json === true,
       noWait: args.options['no-wait'] === true,
       timeoutMs: waitTimeout(args),
+      ...(site === undefined ? {} : { site }),
     },
     () =>
       submitWithFreshPolicy(

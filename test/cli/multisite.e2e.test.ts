@@ -81,6 +81,14 @@ beforeAll(async () => {
   const { handlers } = createMultiSiteHandlers();
   fake = new FakeExtension(port, handlers);
   fake.sites = defaultMultiSites();
+  fake.account = {
+    planType: 'prolite',
+    planDisplayName: 'Pro',
+    subscriptionPlan: 'chatgptprolite',
+    billingPeriod: 'monthly',
+    renewsAt: '2026-11-09T10:00:00Z',
+    observedAt: 1_792_000_000_000,
+  };
 
   let codeSeen: (code: string) => void = () => {};
   const codePromise = new Promise<string>((resolve) => {
@@ -119,9 +127,15 @@ describe('multi-site CLI e2e', () => {
     expect(status.stdout).toContain('site gemini: enabled');
     expect(status.stdout).toContain('site notebooklm: enabled');
 
+    const statusJson = await voyager(['status', '--json']);
+    expect(statusJson.code, statusJson.stderr).toBe(0);
+    expect((json(statusJson).account as { tier?: string } | undefined)?.tier).toBe('pro-lite');
+
     const chatgptAsk = await voyager(['ask', 'ChatGPT prompt', '--json']);
     expect(chatgptAsk.code, chatgptAsk.stderr).toBe(0);
-    expect(json(chatgptAsk).conversationId).toBe('chatgpt-conv-1');
+    const chatgptOut = json(chatgptAsk);
+    expect(chatgptOut.conversationId).toBe('chatgpt-conv-1');
+    expect((chatgptOut.account as { tier?: string } | undefined)?.tier).toBe('pro-lite');
 
     const geminiAsk = await voyager([
       'ask',
@@ -139,6 +153,8 @@ describe('multi-site CLI e2e', () => {
     const geminiOut = json(geminiAsk);
     expect(geminiOut.site).toBe('gemini');
     expect(geminiOut.conversationId).toBe('gemini-conv-1');
+    expect('account' in geminiOut).toBe(false);
+    expect('accountNote' in geminiOut).toBe(false);
     expect(await readFile(String(geminiOut.thoughtsPath), 'utf8')).toContain('Step 1');
 
     const chatgptCont = await voyager(['ask', '--continue', 'ChatGPT follow-up', '--json']);
@@ -173,23 +189,34 @@ describe('multi-site CLI e2e', () => {
     expect(flow.code, flow.stderr).toBe(0);
     const flowOut = json(flow);
     expect(flowOut.site).toBe('flow');
+    expect('account' in flowOut).toBe(false);
     const files = flowOut.files as { name: string; path: string }[];
     expect(files[0]?.name).toBe('render.mp4');
     expect(await readFile(files[0].path, 'utf8')).toBe('bytes-of-render.mp4');
+
+    const flowMusic = await voyager(['ask', '--site', 'flowmusic', 'Warm lo-fi loop', '--json']);
+    expect(flowMusic.code, flowMusic.stderr).toBe(0);
+    const flowMusicOut = json(flowMusic);
+    expect(flowMusicOut.site).toBe('flowmusic');
+    expect('account' in flowMusicOut).toBe(false);
 
     const noteFile = join(work, 'notes.txt');
     await writeFile(noteFile, 'NotebookLM source content');
     const nbUpload = await voyager(['notebook', 'upload', 'Paper Notes', noteFile, '--json']);
     expect(nbUpload.code, nbUpload.stderr).toBe(0);
-    expect(json(nbUpload)).toMatchObject({
+    const nbUploadOut = json(nbUpload);
+    expect(nbUploadOut).toMatchObject({
       action: 'upload',
       site: 'notebooklm',
       outcome: 'uploaded',
     });
+    expect('account' in nbUploadOut).toBe(false);
 
     const nbAsk = await voyager(['ask', '--notebook', 'Paper Notes', 'Summarize', '--json']);
     expect(nbAsk.code, nbAsk.stderr).toBe(0);
-    expect(json(nbAsk).site).toBe('notebooklm');
+    const nbAskOut = json(nbAsk);
+    expect(nbAskOut.site).toBe('notebooklm');
+    expect('account' in nbAskOut).toBe(false);
 
     const readNb = await voyager([
       'read',
@@ -197,7 +224,9 @@ describe('multi-site CLI e2e', () => {
       '--json',
     ]);
     expect(readNb.code, readNb.stderr).toBe(0);
-    expect(json(readNb).site).toBe('notebooklm');
+    const readNbOut = json(readNb);
+    expect(readNbOut.site).toBe('notebooklm');
+    expect('account' in readNbOut).toBe(false);
     expect(fake.protocolErrors).toEqual([]);
   }, 30_000);
 
@@ -218,7 +247,9 @@ describe('multi-site CLI e2e', () => {
       '--json',
     ]);
     expect(noWait.code, noWait.stderr).toBe(0);
-    const { jobId } = json(noWait) as { jobId: string };
+    const noWaitOut = json(noWait);
+    expect('account' in noWaitOut).toBe(false);
+    const { jobId } = noWaitOut as { jobId: string };
 
     const waited = await voyager(['job', 'wait', jobId]);
     expect(waited.code, waited.stderr).toBe(0);
@@ -231,7 +262,9 @@ describe('multi-site CLI e2e', () => {
     expect(shown.stderr).toContain(
       'warning: Gemini defaults to task mode, but task mode was unavailable (Temporary Chat does not support task mode); fell back to chat mode.',
     );
-    expect((json(shown).result as { mode?: unknown } | undefined)?.mode).toEqual({
+    const shownOut = json(shown);
+    expect('account' in shownOut).toBe(false);
+    expect((shownOut.result as { mode?: unknown } | undefined)?.mode).toEqual({
       requested: 'task',
       observed: 'chat',
       fallback: true,

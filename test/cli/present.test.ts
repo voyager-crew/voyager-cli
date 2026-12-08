@@ -169,4 +169,54 @@ describe('presentJob site-aware notices', () => {
     expect(code).toBe(0);
     expect(stderr.join('')).not.toContain('warning:');
   });
+
+  it('includes account on chatgpt jobs and omits it on non-chatgpt Google AI jobs', () => {
+    const account = {
+      planType: 'prolite',
+      subscriptionPlan: 'chatgptprolite',
+      planDisplayName: 'Pro',
+      observedAt: 1_792_000_000_000,
+    };
+
+    const runPresent = (site: BridgeSite, json: boolean) => {
+      const stdout: string[] = [];
+      const stderr: string[] = [];
+      vi.spyOn(process.stdout, 'write').mockImplementation((chunk) => {
+        stdout.push(String(chunk));
+        return true;
+      });
+      vi.spyOn(process.stderr, 'write').mockImplementation((chunk) => {
+        stderr.push(String(chunk));
+        return true;
+      });
+      presentJob(
+        baseJob({
+          status: 'succeeded',
+          site,
+          account,
+          result: {
+            ...(site === 'chatgpt' ? {} : { site }),
+            responsePath: '/tmp/out/response.md',
+            files: [],
+            failedFiles: [],
+            response: { markdown: 'OK' },
+          },
+        }),
+        new PluginRegistry(),
+        json,
+      );
+      return { stdout: stdout.join(''), stderr: stderr.join('') };
+    };
+
+    const chatgptJson = JSON.parse(runPresent('chatgpt', true).stdout) as Record<string, unknown>;
+    expect(chatgptJson.account).toEqual({ ...account, tier: 'pro-lite' });
+    expect(runPresent('chatgpt', false).stderr).toContain('plan: Pro Lite ($100)');
+
+    for (const site of ['gemini', 'notebooklm', 'flow', 'flowmusic'] as const) {
+      const out = JSON.parse(runPresent(site, true).stdout) as Record<string, unknown>;
+      expect('account' in out).toBe(false);
+      expect('accountNote' in out).toBe(false);
+      expect(runPresent(site, false).stderr).not.toContain('plan:');
+    }
+  });
 });

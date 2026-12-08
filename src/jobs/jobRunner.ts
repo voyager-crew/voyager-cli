@@ -201,12 +201,17 @@ export class JobRunner {
     });
     // Recorded before `done`, so a `--continue` right after the wait finds it.
     if (status === 'succeeded') await this.remember(job, result);
+    const jobOp = job.plugin === CALL_PLUGIN && isOpName(job.command) ? job.command : undefined;
+    const site =
+      jobSiteOf(job.input, jobOp) ??
+      (isBridgeSite(result?.site) ? result.site : undefined) ??
+      'chatgpt';
     this.deps.store.update(job, {
       status,
       ...(error === undefined ? {} : { error }),
       ...(result === undefined ? {} : { result }),
-      // The plan changes; each result says which one the pages showed as it ended.
-      account: this.deps.extension.account,
+      // The plan changes; each result says which one the pages showed as it ended (ChatGPT only).
+      ...(site === 'chatgpt' ? { account: this.deps.extension.account } : {}),
     });
     this.deps.store.appendEvent(job.jobId, 'status', { status });
     this.deps.store.appendEvent(job.jobId, 'done', {
