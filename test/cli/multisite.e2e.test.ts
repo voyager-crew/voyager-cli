@@ -200,4 +200,44 @@ describe('multi-site CLI e2e', () => {
     expect(json(readNb).site).toBe('notebooklm');
     expect(fake.protocolErrors).toEqual([]);
   }, 30_000);
+
+  it('prints mode fallback warning on ask, job wait, and job show (non-JSON) and includes mode in JSON', async () => {
+    const tempAsk = await voyager(['ask', '--site', 'gemini', '--temp', 'Temp prompt']);
+    expect(tempAsk.code, tempAsk.stderr).toBe(0);
+    expect(tempAsk.stderr).toContain(
+      'warning: Gemini defaults to task mode, but task mode was unavailable (Temporary Chat does not support task mode); fell back to chat mode.',
+    );
+
+    const noWait = await voyager([
+      'ask',
+      '--site',
+      'gemini',
+      '--temp',
+      '--no-wait',
+      'Async temp',
+      '--json',
+    ]);
+    expect(noWait.code, noWait.stderr).toBe(0);
+    const { jobId } = json(noWait) as { jobId: string };
+
+    const waited = await voyager(['job', 'wait', jobId]);
+    expect(waited.code, waited.stderr).toBe(0);
+    expect(waited.stderr).toContain(
+      'warning: Gemini defaults to task mode, but task mode was unavailable (Temporary Chat does not support task mode); fell back to chat mode.',
+    );
+
+    const shown = await voyager(['job', 'show', jobId]);
+    expect(shown.code, shown.stderr).toBe(0);
+    expect(shown.stderr).toContain(
+      'warning: Gemini defaults to task mode, but task mode was unavailable (Temporary Chat does not support task mode); fell back to chat mode.',
+    );
+    expect((json(shown).result as { mode?: unknown } | undefined)?.mode).toEqual({
+      requested: 'task',
+      observed: 'chat',
+      fallback: true,
+      reason: 'temporary-chat',
+      notice:
+        'Gemini defaults to task mode, but task mode was unavailable (Temporary Chat does not support task mode); fell back to chat mode.',
+    });
+  }, 30_000);
 });

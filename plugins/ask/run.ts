@@ -2,8 +2,10 @@ import type {
   ApprovalChoice,
   BlobRef,
   BridgeSite,
+  ChatMode,
   ConversationOpenParams,
   ConversationOpenResult,
+  ConversationReadyResult,
   ModelSelectOptions,
   ToolsSelectResult,
 } from '@voyager-crew/bridge-protocol';
@@ -133,17 +135,80 @@ function buildOpenParams(
   };
 }
 
+export interface AskModeReport {
+  readonly requested?: 'chat' | 'task';
+  readonly observed: ChatMode;
+  readonly fallback: boolean;
+  readonly reason?: string;
+  readonly notice?: string;
+}
+
+function formatTaskModeUnavailableReason(reason: string): string {
+  switch (reason) {
+    case 'temporary-chat':
+      return 'Temporary Chat does not support task mode';
+    case 'task-switch-not-found':
+      return 'task mode switcher not found on page';
+    case 'task-switch-unconfirmed':
+      return 'could not confirm switch to task mode';
+    default:
+      return reason;
+  }
+}
+
+function buildGeminiModeReport(
+  input: AskInput,
+  existing: string | undefined,
+  finalReady: ConversationReadyResult,
+): AskModeReport {
+  if (input.mode !== undefined) {
+    return {
+      requested: input.mode,
+      observed: finalReady.mode,
+      fallback: false,
+    };
+  }
+  if (existing !== undefined) {
+    return {
+      observed: finalReady.mode,
+      fallback: false,
+    };
+  }
+  if (finalReady.mode === 'task') {
+    return {
+      requested: 'task',
+      observed: 'task',
+      fallback: false,
+    };
+  }
+  const rawReason = finalReady.evidence.taskModeUnavailableReason;
+  const reason =
+    typeof rawReason === 'string' && rawReason.trim() !== ''
+      ? rawReason.trim()
+      : input.tempChat === true
+        ? 'temporary-chat'
+        : 'task-mode-unavailable';
+  const reasonLabel = formatTaskModeUnavailableReason(reason);
+  return {
+    requested: 'task',
+    observed: finalReady.mode,
+    fallback: true,
+    reason,
+    notice: `Gemini defaults to task mode, but task mode was unavailable (${reasonLabel}); fell back to ${finalReady.mode} mode.`,
+  };
+}
+
 async function verifyReady(
   ctx: JobContext,
   input: AskInput,
   site: BridgeSite,
   opened: ConversationOpenResult,
-): Promise<void> {
+): Promise<ConversationReadyResult> {
   if (!opened.ready.loggedIn) {
     throw failure('login-required', `${SITE_LABELS[site]} is not logged in`);
   }
   if (site === 'chatgpt') {
-    if (opened.ready.mode === 'chat') return;
+    if (opened.ready.mode === 'chat') return opened.ready;
     if (opened.ready.mode !== 'work') {
       const { lang, composerLabels } = opened.ready.evidence;
       throw failure(
@@ -159,21 +224,25 @@ async function verifyReady(
         : `ChatGPT is not in chat mode (${opened.ready.mode})`,
     );
   }
+  let finalReady = opened.ready;
   if (input.mode !== undefined && opened.ready.mode !== input.mode) {
-    await ctx.ops.call('conversation.ready', {
+    finalReady = await ctx.ops.call('conversation.ready', {
       ensureMode: input.mode,
       ...(input.tempChat === true ? { tempChat: true } : {}),
     });
-    return;
   }
-  if (opened.ready.mode === 'work') {
+  if (finalReady.mode === 'work') {
     throw failure('mode-unavailable', `${SITE_LABELS[site]} is in work mode`);
   }
+  return finalReady;
 }
 
 export async function runAsk(ctx: JobContext, input: AskInput): Promise<JobResult> {
   const startedAt = Date.now();
   const site: BridgeSite = input.site ?? 'chatgpt';
+  if (site === 'gemini' && input.tempChat === true && input.mode === 'task') {
+    throw failure('mode-unavailable', 'Gemini Temporary Chat does not support task mode.');
+  }
   const attachments = input.attachments ?? [];
   const blobs = await registerAll(ctx, attachments);
   const existing = input.conversationId;
@@ -184,7 +253,12 @@ export async function runAsk(ctx: JobContext, input: AskInput): Promise<JobResul
   const opened = await openBridgeTab(ctx, openParams, input.keepTab);
 
   return inBridgeTab(ctx, opened.tabId, input.keepTab, async () => {
-    await verifyReady(ctx, input, site, opened);
+    const finalReady = await verifyReady(ctx, input, site, opened);
+    const modeReport =
+      site === 'gemini' ? buildGeminiModeReport(input, existing, finalReady) : undefined;
+    if (modeReport?.fallback === true && modeReport.notice !== undefined) {
+      ctx.log.warn(modeReport.notice);
+    }
     // Kept free of `conversationId`: that key in a checkpoint marks a sent prompt.
     await ctx.checkpoint('opened', { tabId: opened.tabId, url: opened.url });
     if (site === 'chatgpt' && input.project !== undefined) {
@@ -221,6 +295,8 @@ export async function runAsk(ctx: JobContext, input: AskInput): Promise<JobResul
       attachments,
       existing,
       opened,
+      finalReady,
+      modeReport,
     });
     if (input.repo !== undefined) checkRepoReach(input.repo, result);
     return result;
@@ -237,6 +313,8 @@ async function askInTab(
     attachments,
     existing,
     opened,
+    finalReady,
+    modeReport,
   }: {
     readonly site: BridgeSite;
     readonly startedAt: number;
@@ -244,6 +322,8 @@ async function askInTab(
     readonly attachments: readonly StagedAttachment[];
     readonly existing: string | undefined;
     readonly opened: ConversationOpenResult;
+    readonly finalReady: ConversationReadyResult;
+    readonly modeReport: AskModeReport | undefined;
   },
 ): Promise<JobResult> {
   const { model, tools, sent } = await ctx.ops.exclusive(async () => {
@@ -251,7 +331,7 @@ async function askInTab(
       site,
       model: input.model,
       thinking: input.thinking,
-      mode: input.mode,
+      mode: input.mode ?? (site === 'gemini' && finalReady.mode === 'task' ? 'task' : undefined),
       mediaOptions: input.mediaOptions,
     });
     const toolsResult: ToolsSelectResult | undefined = await selectTools(ctx, input.tools);
@@ -318,6 +398,7 @@ async function askInTab(
   return {
     data: {
       ...(site === 'chatgpt' ? {} : { site }),
+      ...(modeReport === undefined ? {} : { mode: modeReport }),
       conversationUrl: sent.url,
       conversationId: sent.conversationId,
       responsePath,

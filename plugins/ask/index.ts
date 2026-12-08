@@ -114,6 +114,9 @@ function validateSiteCombinations(
       );
     }
   }
+  if (site === 'gemini' && opts.tempChat && opts.mode === 'task') {
+    throw failure('mode-unavailable', 'Gemini Temporary Chat does not support task mode.');
+  }
   if (site === 'flowmusic' && (opts.project !== undefined || opts.notebook !== undefined)) {
     throw failure('bad-request', '--project and --notebook are not supported on flowmusic');
   }
