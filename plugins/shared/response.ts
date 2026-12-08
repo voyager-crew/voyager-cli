@@ -14,7 +14,6 @@ import {
 } from '@voyager-crew/bridge-protocol';
 import { join } from 'node:path';
 
-import { modeFallbackNotice } from '../../src/cli/present';
 import type { FinishedJob, JobContext } from '../../src/plugins/api';
 import { SITE_LABELS } from '../../src/server/extensionState';
 import { failure, toBridgeError } from '../../src/util/errors';
@@ -260,12 +259,9 @@ export function presentResponse(job: FinishedJob): {
   const outdated = failed.filter((file) => file.error?.code === 'unsupported-op').length;
   const thoughtsNote =
     typeof job.result?.thoughtsPath === 'string' ? [`thoughts: ${job.result.thoughtsPath}`] : [];
-  const fallbackNotice = modeFallbackNotice(job.result);
-  const modeNote = fallbackNotice === undefined ? [] : [`warning: ${fallbackNotice}`];
   return {
     stdout: markdown.endsWith('\n') ? markdown : `${markdown}\n`,
     notes: [
-      ...modeNote,
       `response: ${String(job.result?.responsePath)}`,
       ...thoughtsNote,
       ...files.map((file) => `file: ${String(file.path)}`),

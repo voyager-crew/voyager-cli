@@ -21,7 +21,7 @@ import { accountJson, accountJsonForSite } from '../accountPlan';
 import { parse, waitTimeout, WAIT_OPTIONS } from '../args';
 import { EXIT } from '../exitCodes';
 import { note, printJson, printLine } from '../output';
-import { jobSite, modeFallbackNotice, presentJob, UNTRUSTED_NOTICE } from '../present';
+import { jobSite, presentJob, UNTRUSTED_NOTICE } from '../present';
 import { describeEvent, waitForJob } from '../waitJob';
 import { warnIfExtensionAway } from './info';
 
@@ -175,8 +175,6 @@ export async function jobCommand(
     }
     case 'show': {
       const job = await client.request<JobDetail>('GET', bridgePath.job(needId()));
-      const fallbackNotice = modeFallbackNotice(job.result);
-      if (!json && fallbackNotice !== undefined) note(`warning: ${fallbackNotice}`);
       if (jobSite(job) === 'chatgpt') {
         printJson(job);
       } else {

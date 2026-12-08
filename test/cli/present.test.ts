@@ -95,79 +95,44 @@ describe('presentJob site-aware notices', () => {
     );
   });
 
-  it('prints a prominent warning line in presentJob when result.mode.fallback is true', () => {
-    const stdout: string[] = [];
-    const stderr: string[] = [];
-    vi.spyOn(process.stdout, 'write').mockImplementation((chunk) => {
-      stdout.push(String(chunk));
-      return true;
-    });
-    vi.spyOn(process.stderr, 'write').mockImplementation((chunk) => {
-      stderr.push(String(chunk));
-      return true;
-    });
+  it('presents Gemini mode results cleanly without warning lines', () => {
+    for (const mode of [
+      { requested: 'chat', observed: 'chat' },
+      { requested: 'task', observed: 'task' },
+    ] as const) {
+      const stdout: string[] = [];
+      const stderr: string[] = [];
+      vi.spyOn(process.stdout, 'write').mockImplementation((chunk) => {
+        stdout.push(String(chunk));
+        return true;
+      });
+      vi.spyOn(process.stderr, 'write').mockImplementation((chunk) => {
+        stderr.push(String(chunk));
+        return true;
+      });
 
-    const notice =
-      'Gemini defaults to task mode, but task mode was unavailable (task mode switcher not found on page); fell back to chat mode.';
-    const code = presentJob(
-      baseJob({
-        status: 'succeeded',
-        site: 'gemini',
-        result: {
+      const code = presentJob(
+        baseJob({
+          status: 'succeeded',
           site: 'gemini',
-          responsePath: '/tmp/out/response.md',
-          files: [],
-          failedFiles: [],
-          mode: {
-            requested: 'task',
-            observed: 'chat',
-            fallback: true,
-            reason: 'task-switch-not-found',
-            notice,
+          result: {
+            site: 'gemini',
+            responsePath: '/tmp/out/response.md',
+            files: [],
+            failedFiles: [],
+            mode,
+            response: { markdown: `Reply in ${mode.observed} mode` },
           },
-          response: { markdown: 'Hello from Gemini' },
-        },
-      }),
-      new PluginRegistry(),
-      false,
-    );
+        }),
+        new PluginRegistry(),
+        false,
+      );
 
-    expect(code).toBe(0);
-    expect(stderr.join('')).toContain(`warning: ${notice}`);
-    expect(stdout.join('')).toBe('Hello from Gemini\n');
-  });
-
-  it('does not print a fallback warning when result.mode.fallback is false', () => {
-    const stderr: string[] = [];
-    vi.spyOn(process.stdout, 'write').mockImplementation(() => true);
-    vi.spyOn(process.stderr, 'write').mockImplementation((chunk) => {
-      stderr.push(String(chunk));
-      return true;
-    });
-
-    const code = presentJob(
-      baseJob({
-        status: 'succeeded',
-        site: 'gemini',
-        result: {
-          site: 'gemini',
-          responsePath: '/tmp/out/response.md',
-          files: [],
-          failedFiles: [],
-          mode: {
-            requested: 'task',
-            observed: 'task',
-            fallback: false,
-          },
-          response: { markdown: 'Task reply' },
-        },
-      }),
-      new PluginRegistry(),
-      false,
-    );
-
-    expect(code).toBe(0);
-    expect(stderr.join('')).not.toContain('warning:');
+      expect(code).toBe(0);
+      expect(stderr.join('')).not.toContain('warning:');
+      expect(stdout.join('')).toBe(`Reply in ${mode.observed} mode\n`);
+      vi.restoreAllMocks();
+    }
   });
 
   it('includes account on chatgpt jobs and omits it on non-chatgpt Google AI jobs', () => {

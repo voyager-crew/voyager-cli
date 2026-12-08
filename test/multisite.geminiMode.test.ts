@@ -1,6 +1,6 @@
 /**
- * Unit and integration tests for Gemini default-to-Task mode reporting and
- * explicit fallback notices (JSON result, CLI notes, and fail-fast checks).
+ * Unit and integration tests for Gemini default-to-Chat mode reporting,
+ * explicit `--mode task` switching, and `--temp` compatibility checks.
  */
 import {
   BRIDGE_PATHS,
@@ -75,32 +75,32 @@ async function submitAndFinish(
   return job;
 }
 
-describe('Gemini default-to-Task mode reporting & fallback notices', () => {
-  it('defaults new Gemini asks to task mode with no fallback warning when task succeeds', async () => {
+describe('Gemini mode selection and reporting', () => {
+  it('defaults new Gemini asks to chat mode with clean mode reporting and no warning', async () => {
     const { t, fake } = await setupMultiSite();
     const input = await prepareAsk([
       '--site',
       'gemini',
       '--model',
       '4-hydrogen',
-      'Plan a refactor',
+      'Explain a concept',
     ]);
     const job = await submitAndFinish(t, 'ask', 'ask', input);
 
     expect(job.status).toBe('succeeded');
     expect(job.result?.mode).toEqual({
-      requested: 'task',
-      observed: 'task',
-      fallback: false,
+      requested: 'chat',
+      observed: 'chat',
     });
+    expect(fake.tasks.map((task) => task.op)).not.toContain('conversation.ready');
     const select = fake.tasks.find((task) => task.op === 'model.select');
     expect(select?.params).toMatchObject({
-      target: { mode: 'task', model: '4-hydrogen' },
+      target: { mode: 'chat', model: '4-hydrogen' },
     });
     expect(presentResponse(job).notes.some((line) => line.startsWith('warning:'))).toBe(false);
   });
 
-  it('reports explicit fallback notice in JSON and CLI notes when Gemini defaults to task but gets task-switch-not-found', async () => {
+  it('switches back to chat mode when a new Gemini page opens in task mode and --mode is omitted', async () => {
     const { t, fake } = await setupMultiSite();
     const baseOpen = fake.handlers['conversation.open']!;
     fake.handlers['conversation.open'] = async (params, task, tools) => {
@@ -109,8 +109,7 @@ describe('Gemini default-to-Task mode reporting & fallback notices', () => {
         ...opened,
         ready: {
           ...(opened.ready as Record<string, unknown>),
-          mode: 'chat',
-          evidence: { taskModeUnavailableReason: 'task-switch-not-found' },
+          mode: 'task',
         },
       };
     };
@@ -119,25 +118,52 @@ describe('Gemini default-to-Task mode reporting & fallback notices', () => {
       t,
       'ask',
       'ask',
-      await prepareAsk(['--site', 'gemini', 'Plan a migration']),
+      await prepareAsk(['--site', 'gemini', 'Default chat ask']),
+    );
+
+    expect(job.status).toBe('succeeded');
+    expect(job.result?.mode).toEqual({
+      requested: 'chat',
+      observed: 'chat',
+    });
+    const readyTask = fake.tasks.find((task) => task.op === 'conversation.ready');
+    expect(readyTask?.params).toEqual({ ensureMode: 'chat' });
+    expect(presentResponse(job).notes.some((line) => line.startsWith('warning:'))).toBe(false);
+  });
+
+  it('switches to and reports task mode when --mode task is explicitly passed', async () => {
+    const { t, fake } = await setupMultiSite();
+    const job = await submitAndFinish(
+      t,
+      'ask',
+      'ask',
+      await prepareAsk([
+        '--site',
+        'gemini',
+        '--model',
+        '4-hydrogen',
+        '--mode',
+        'task',
+        'Plan a refactor',
+      ]),
     );
 
     expect(job.status).toBe('succeeded');
     expect(job.result?.mode).toEqual({
       requested: 'task',
-      observed: 'chat',
-      fallback: true,
-      reason: 'task-switch-not-found',
-      notice:
-        'Gemini defaults to task mode, but task mode was unavailable (task mode switcher not found on page); fell back to chat mode.',
+      observed: 'task',
     });
-    expect(presentResponse(job).notes).toContain(
-      'warning: Gemini defaults to task mode, but task mode was unavailable (task mode switcher not found on page); fell back to chat mode.',
-    );
+    const readyTask = fake.tasks.find((task) => task.op === 'conversation.ready');
+    expect(readyTask?.params).toEqual({ ensureMode: 'task' });
+    const select = fake.tasks.find((task) => task.op === 'model.select');
+    expect(select?.params).toMatchObject({
+      target: { mode: 'task', model: '4-hydrogen' },
+    });
+    expect(presentResponse(job).notes.some((line) => line.startsWith('warning:'))).toBe(false);
   });
 
-  it('reports temporary-chat fallback notice when Gemini --temp is used without --mode', async () => {
-    const { t } = await setupMultiSite();
+  it('runs --temp without --mode cleanly in chat mode with no fallback warning', async () => {
+    const { t, fake } = await setupMultiSite();
     const job = await submitAndFinish(
       t,
       'ask',
@@ -147,16 +173,11 @@ describe('Gemini default-to-Task mode reporting & fallback notices', () => {
 
     expect(job.status).toBe('succeeded');
     expect(job.result?.mode).toEqual({
-      requested: 'task',
+      requested: 'chat',
       observed: 'chat',
-      fallback: true,
-      reason: 'temporary-chat',
-      notice:
-        'Gemini defaults to task mode, but task mode was unavailable (Temporary Chat does not support task mode); fell back to chat mode.',
     });
-    expect(presentResponse(job).notes).toContain(
-      'warning: Gemini defaults to task mode, but task mode was unavailable (Temporary Chat does not support task mode); fell back to chat mode.',
-    );
+    expect(fake.tasks.map((task) => task.op)).not.toContain('conversation.ready');
+    expect(presentResponse(job).notes.some((line) => line.startsWith('warning:'))).toBe(false);
   });
 
   it('fails fast with mode-unavailable when --mode task and --temp are combined on Gemini', async () => {
@@ -183,7 +204,7 @@ describe('Gemini default-to-Task mode reporting & fallback notices', () => {
     expect(fake.tasks).toEqual([]);
   });
 
-  it('records explicit --mode chat with no fallback warning after switching from task', async () => {
+  it('records explicit --mode chat cleanly with no warning', async () => {
     const { t, fake } = await setupMultiSite();
     const job = await submitAndFinish(
       t,
@@ -196,15 +217,12 @@ describe('Gemini default-to-Task mode reporting & fallback notices', () => {
     expect(job.result?.mode).toEqual({
       requested: 'chat',
       observed: 'chat',
-      fallback: false,
     });
-    expect(fake.tasks.map((task) => task.op)).toContain('conversation.ready');
-    const readyTask = fake.tasks.find((task) => task.op === 'conversation.ready');
-    expect(readyTask?.params).toEqual({ ensureMode: 'chat' });
+    expect(fake.tasks.map((task) => task.op)).not.toContain('conversation.ready');
     expect(presentResponse(job).notes.some((line) => line.startsWith('warning:'))).toBe(false);
   });
 
-  it('keeps existing Gemini conversation mode without emitting a fallback warning', async () => {
+  it('keeps existing Gemini conversation mode without emitting a warning', async () => {
     const { t } = await setupMultiSite();
     const job = await submitAndFinish(
       t,
@@ -216,7 +234,6 @@ describe('Gemini default-to-Task mode reporting & fallback notices', () => {
     expect(job.status).toBe('succeeded');
     expect(job.result?.mode).toEqual({
       observed: 'chat',
-      fallback: false,
     });
     expect(presentResponse(job).notes.some((line) => line.startsWith('warning:'))).toBe(false);
   });

@@ -4,7 +4,6 @@ import type { JobDetail } from '../jobs/jobStore';
 import type { PluginRegistry } from '../plugins/registry';
 import { SITE_LABELS } from '../server/extensionState';
 import { inferSiteFromUrl } from '../util/conversationRef';
-import { isRecord } from '../util/isRecord';
 import { accountJsonForSite, describeAccount } from './accountPlan';
 import { exitForJob } from './exitCodes';
 import { note, printJson, printLine } from './output';
@@ -15,14 +14,6 @@ export function untrustedNoticeFor(site: BridgeSite = 'chatgpt'): string {
 
 /** Results that may hold text from the page carry this, in JSON and on stderr. */
 export const UNTRUSTED_NOTICE = untrustedNoticeFor('chatgpt');
-
-export function modeFallbackNotice(result: unknown): string | undefined {
-  if (!isRecord(result) || !isRecord(result.mode)) return undefined;
-  if (result.mode.fallback !== true) return undefined;
-  return typeof result.mode.notice === 'string' && result.mode.notice.trim() !== ''
-    ? result.mode.notice
-    : undefined;
-}
 
 export function jobSite(job: JobDetail): BridgeSite {
   if (isBridgeSite(job.site)) return job.site;
@@ -68,15 +59,11 @@ export function presentJob(job: JobDetail, registry: PluginRegistry, json: boole
       for (const line of shown.notes) note(line);
       process.stdout.write(shown.stdout);
     } else {
-      const fallbackNotice = modeFallbackNotice(job.result);
-      if (fallbackNotice !== undefined) note(`warning: ${fallbackNotice}`);
       printJson(job.result ?? {});
       note(untrustedNoticeFor(site));
     }
     return code;
   }
-  const fallbackNotice = modeFallbackNotice(job.result);
-  if (fallbackNotice !== undefined) note(`warning: ${fallbackNotice}`);
   const reason = job.error === undefined ? '' : `: ${job.error.code}: ${job.error.message}`;
   note(`job ${job.jobId} ${job.status}${reason}`);
   const hint = HINTS[job.status];

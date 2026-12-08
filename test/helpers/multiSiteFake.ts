@@ -107,11 +107,7 @@ export function createMultiSiteHandlers(initial: Partial<MultiSiteState> = {}): 
         projectId?: string;
       };
       state.currentSite = p.site ?? 'chatgpt';
-      const isGeminiNew = state.currentSite === 'gemini' && p.conversationId === undefined;
-      const mode = isGeminiNew && p.tempChat !== true ? 'task' : 'chat';
-      state.currentMode = mode;
-      const evidence =
-        isGeminiNew && p.tempChat === true ? { taskModeUnavailableReason: 'temporary-chat' } : {};
+      state.currentMode = 'chat';
       const url =
         p.conversationId !== undefined
           ? convUrl(state.currentSite, p.conversationId)
@@ -124,16 +120,15 @@ export function createMultiSiteHandlers(initial: Partial<MultiSiteState> = {}): 
           url,
           conversationId: p.conversationId ?? null,
           loggedIn: true,
-          mode,
-          evidence,
+          mode: 'chat',
+          evidence: {},
         },
       };
     },
     'conversation.ready': (params) => {
       const p = params as { ensureMode?: 'chat' | 'work' | 'task'; tempChat?: boolean };
       const prevMode = state.currentMode;
-      const mode =
-        p.ensureMode ?? (state.currentSite === 'gemini' && p.tempChat !== true ? 'task' : 'chat');
+      const mode = p.ensureMode ?? 'chat';
       state.currentMode = mode === 'task' ? 'task' : 'chat';
       return {
         url: `https://${SITE_HOSTS[state.currentSite]}/`,
@@ -141,10 +136,7 @@ export function createMultiSiteHandlers(initial: Partial<MultiSiteState> = {}): 
         loggedIn: true,
         mode,
         ...(mode !== prevMode ? { switchedMode: { from: prevMode, to: mode } } : {}),
-        evidence:
-          state.currentSite === 'gemini' && p.tempChat === true && p.ensureMode === undefined
-            ? { taskModeUnavailableReason: 'temporary-chat' }
-            : {},
+        evidence: {},
       };
     },
     'conversation.close': () => ({ closed: true }),
