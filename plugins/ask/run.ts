@@ -138,22 +138,6 @@ function buildOpenParams(
 export interface AskModeReport {
   readonly requested?: 'chat' | 'task';
   readonly observed: ChatMode;
-  readonly fallback: boolean;
-  readonly reason?: string;
-  readonly notice?: string;
-}
-
-function formatTaskModeUnavailableReason(reason: string): string {
-  switch (reason) {
-    case 'temporary-chat':
-      return 'Temporary Chat does not support task mode';
-    case 'task-switch-not-found':
-      return 'task mode switcher not found on page';
-    case 'task-switch-unconfirmed':
-      return 'could not confirm switch to task mode';
-    default:
-      return reason;
-  }
 }
 
 function buildGeminiModeReport(
@@ -162,40 +146,12 @@ function buildGeminiModeReport(
   finalReady: ConversationReadyResult,
 ): AskModeReport {
   if (input.mode !== undefined) {
-    return {
-      requested: input.mode,
-      observed: finalReady.mode,
-      fallback: false,
-    };
+    return { requested: input.mode, observed: finalReady.mode };
   }
   if (existing !== undefined) {
-    return {
-      observed: finalReady.mode,
-      fallback: false,
-    };
+    return { observed: finalReady.mode };
   }
-  if (finalReady.mode === 'task') {
-    return {
-      requested: 'task',
-      observed: 'task',
-      fallback: false,
-    };
-  }
-  const rawReason = finalReady.evidence.taskModeUnavailableReason;
-  const reason =
-    typeof rawReason === 'string' && rawReason.trim() !== ''
-      ? rawReason.trim()
-      : input.tempChat === true
-        ? 'temporary-chat'
-        : 'task-mode-unavailable';
-  const reasonLabel = formatTaskModeUnavailableReason(reason);
-  return {
-    requested: 'task',
-    observed: finalReady.mode,
-    fallback: true,
-    reason,
-    notice: `Gemini defaults to task mode, but task mode was unavailable (${reasonLabel}); fell back to ${finalReady.mode} mode.`,
-  };
+  return { requested: 'chat', observed: finalReady.mode };
 }
 
 async function verifyReady(
@@ -224,10 +180,12 @@ async function verifyReady(
         : `ChatGPT is not in chat mode (${opened.ready.mode})`,
     );
   }
+  const targetMode =
+    input.mode ?? (site === 'gemini' && input.conversationId === undefined ? 'chat' : undefined);
   let finalReady = opened.ready;
-  if (input.mode !== undefined && opened.ready.mode !== input.mode) {
+  if (targetMode !== undefined && opened.ready.mode !== targetMode) {
     finalReady = await ctx.ops.call('conversation.ready', {
-      ensureMode: input.mode,
+      ensureMode: targetMode,
       ...(input.tempChat === true ? { tempChat: true } : {}),
     });
   }
@@ -256,9 +214,6 @@ export async function runAsk(ctx: JobContext, input: AskInput): Promise<JobResul
     const finalReady = await verifyReady(ctx, input, site, opened);
     const modeReport =
       site === 'gemini' ? buildGeminiModeReport(input, existing, finalReady) : undefined;
-    if (modeReport?.fallback === true && modeReport.notice !== undefined) {
-      ctx.log.warn(modeReport.notice);
-    }
     // Kept free of `conversationId`: that key in a checkpoint marks a sent prompt.
     await ctx.checkpoint('opened', { tabId: opened.tabId, url: opened.url });
     if (site === 'chatgpt' && input.project !== undefined) {

@@ -28,7 +28,7 @@ usage:
                                        Flow: nano-banana|nano-banana-2.1|omni|omni-1.2-flash|veo|veo-3.1-lite|current
         [--thinking low|medium|high]   Gemini thinking level
         [--tool <name>]...             Gemini tool (repeatable: search, canvas, deep-research, image, video, music, learning)
-        [--mode chat|task] [--temp]    conversation mode (new Gemini chats default to task; --mode chat forces chat; --temp falls back to chat with notice)
+        [--mode chat|task] [--temp]    conversation mode (new Gemini chats default to chat; --mode task opts into Task mode, not available with --temp)
         [--gem <id|url>]               ask with a Gemini Gem
         [--notebook <name|id>]         ask in a NotebookLM / Gemini notebook
         [--media image|video|audio] [--video-type frames|ingredients] [--ratio 16:9] [--duration 8s] [--count 1..4] [--agent-mode]

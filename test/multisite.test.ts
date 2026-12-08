@@ -378,7 +378,6 @@ describe('multi-site jobs across all 5 sites', () => {
     expect(job.result?.mode).toEqual({
       requested: 'task',
       observed: 'task',
-      fallback: false,
     });
     expect((job.result?.response as { notice?: string } | undefined)?.notice).toBe(
       externalContentNotice('gemini'),
@@ -390,6 +389,7 @@ describe('multi-site jobs across all 5 sites', () => {
     );
     expect(fake.tasks.map((task) => task.op)).toEqual([
       'conversation.open',
+      'conversation.ready',
       'model.select',
       'tools.select',
       'composer.send',
@@ -402,12 +402,13 @@ describe('multi-site jobs across all 5 sites', () => {
       new: true,
       gemId: 'gem_1',
     });
-    expect(fake.tasks[1]?.params).toEqual({
+    expect(fake.tasks[1]?.params).toEqual({ ensureMode: 'task' });
+    expect(fake.tasks[2]?.params).toEqual({
       target: { mode: 'task', model: '4-hydrogen', thinking: 'high' },
       capturePrevious: true,
     });
-    expect(fake.tasks[2]?.params).toEqual({ tools: ['search', 'canvas'] });
-    expect(fake.tasks[4]?.params).toMatchObject({ autoConfirmResearch: true });
+    expect(fake.tasks[3]?.params).toEqual({ tools: ['search', 'canvas'] });
+    expect(fake.tasks[5]?.params).toMatchObject({ autoConfirmResearch: true });
     expect(fake.protocolErrors).toEqual([]);
   });
 
