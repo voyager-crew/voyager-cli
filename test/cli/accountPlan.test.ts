@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { accountJson, describeAccount } from '../../src/cli/accountPlan';
+import { accountJson, accountJsonForSite, describeAccount } from '../../src/cli/accountPlan';
 
 const RENEWS = { billingPeriod: 'monthly', renewsAt: '2026-11-09T10:00:00Z' };
 
@@ -29,5 +29,24 @@ describe('the plan line', () => {
     );
     expect(accountJson(plus)).toEqual({ account: { ...plus, tier: 'unknown' } });
     expect(accountJson(null)).toEqual({ account: null, accountNote: 'not-observed-yet' });
+  });
+
+  it('keeps account for chatgpt and omits it on non-chatgpt Google AI sites', () => {
+    const lite = {
+      planType: 'prolite',
+      subscriptionPlan: 'chatgptprolite',
+      planDisplayName: 'Pro',
+    };
+    expect(accountJsonForSite('chatgpt', lite)).toEqual({
+      account: { ...lite, tier: 'pro-lite' },
+    });
+    expect(accountJsonForSite('chatgpt', null)).toEqual({
+      account: null,
+      accountNote: 'not-observed-yet',
+    });
+    for (const site of ['gemini', 'notebooklm', 'flow', 'flowmusic'] as const) {
+      expect(accountJsonForSite(site, lite)).toEqual({});
+      expect(accountJsonForSite(site, null)).toEqual({});
+    }
   });
 });

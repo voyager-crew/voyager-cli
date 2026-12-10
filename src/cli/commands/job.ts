@@ -2,6 +2,8 @@ import {
   BRIDGE_PATHS,
   type BridgeError,
   bridgePath,
+  type BridgeSite,
+  isBridgeSite,
   isOpName,
   type JobSubmitResponse,
   type JobSummary,
@@ -11,13 +13,15 @@ import {
 import { ensureServe, type ServeClient } from '../../client/serveClient';
 import type { JobDetail } from '../../jobs/jobStore';
 import type { PluginRegistry } from '../../plugins/registry';
+import { SITE_LABELS, siteForCatalogHost } from '../../server/extensionState';
 import type { StatePaths } from '../../state/paths';
 import { BridgeFailure, failure } from '../../util/errors';
-import { accountJson } from '../accountPlan';
+import { isRecord } from '../../util/isRecord';
+import { accountJson, accountJsonForSite } from '../accountPlan';
 import { parse, waitTimeout, WAIT_OPTIONS } from '../args';
 import { EXIT } from '../exitCodes';
 import { note, printJson, printLine } from '../output';
-import { presentJob, UNTRUSTED_NOTICE } from '../present';
+import { jobSite, presentJob, UNTRUSTED_NOTICE } from '../present';
 import { describeEvent, waitForJob } from '../waitJob';
 import { warnIfExtensionAway } from './info';
 
@@ -25,12 +29,13 @@ import { warnIfExtensionAway } from './info';
 export async function submitAndWait(
   client: ServeClient,
   registry: PluginRegistry,
-  args: { json: boolean; noWait: boolean; timeoutMs: number },
+  args: { json: boolean; noWait: boolean; timeoutMs: number; site?: BridgeSite },
   submit: () => Promise<JobSubmitResponse>,
 ): Promise<number> {
   const status = await warnIfExtensionAway(client);
+  const site: BridgeSite = args.site ?? 'chatgpt';
   // A job still running has no plan of its own yet: the last one the extension reported.
-  const account = accountJson(status.extension.account);
+  const account = accountJsonForSite(site, status.extension.account);
   let jobId: string;
   try {
     ({ jobId } = await submit());
@@ -70,7 +75,7 @@ async function waitAndPresent(
   client: ServeClient,
   registry: PluginRegistry,
   jobId: string,
-  args: { json: boolean; timeoutMs: number; account?: ReturnType<typeof accountJson> },
+  args: { json: boolean; timeoutMs: number; account?: ReturnType<typeof accountJsonForSite> },
 ): Promise<number> {
   const outcome = await waitForJob(client, jobId, args.timeoutMs, (event) => {
     const line = args.json ? undefined : describeEvent(event);
@@ -78,15 +83,19 @@ async function waitAndPresent(
   });
   if (outcome.kind === 'timeout') {
     if (args.json) {
+      const site = jobSite(outcome.job);
+      const account =
+        site === 'chatgpt'
+          ? (args.account ??
+            accountJson(
+              (await client.request<StatusResponse>('GET', BRIDGE_PATHS.status)).extension.account,
+            ))
+          : {};
       printJson({
         jobId,
         status: outcome.job.status,
         waitTimedOut: true,
-        // Still running: the plan the extension reports now.
-        ...(args.account ??
-          accountJson(
-            (await client.request<StatusResponse>('GET', BRIDGE_PATHS.status)).extension.account,
-          )),
+        ...account,
       });
     } else
       note(
@@ -118,11 +127,22 @@ export async function callCommand(
   }
   const client = await ensureServe(paths);
   const json = args.options.json === true;
+  const site =
+    isRecord(params) && isBridgeSite(params.site)
+      ? params.site
+      : op === 'catalog.refresh' && isRecord(params) && typeof params.host === 'string'
+        ? siteForCatalogHost(params.host)
+        : undefined;
   if (!json) note(UNTRUSTED_NOTICE);
   return submitAndWait(
     client,
     registry,
-    { json, noWait: args.options['no-wait'] === true, timeoutMs: waitTimeout(args) },
+    {
+      json,
+      noWait: args.options['no-wait'] === true,
+      timeoutMs: waitTimeout(args),
+      ...(site === undefined ? {} : { site }),
+    },
     () => client.request<JobSubmitResponse>('POST', BRIDGE_PATHS.call, { op, params }),
   );
 }
@@ -155,7 +175,12 @@ export async function jobCommand(
     }
     case 'show': {
       const job = await client.request<JobDetail>('GET', bridgePath.job(needId()));
-      printJson(job);
+      if (jobSite(job) === 'chatgpt') {
+        printJson(job);
+      } else {
+        const { account: _omitted, ...rest } = job;
+        printJson(rest);
+      }
       return EXIT.ok;
     }
     case 'wait':
@@ -165,7 +190,7 @@ export async function jobCommand(
       if (json) printJson({ jobId: job.jobId, status: job.status });
       else
         note(
-          `job ${job.jobId} ${job.status}. A prompt already sent stays in ChatGPT; voyager job wait ${job.jobId} shows the end.`,
+          `job ${job.jobId} ${job.status}. A prompt already sent stays in ${SITE_LABELS[jobSite(job)]}; voyager job wait ${job.jobId} shows the end.`,
         );
       return EXIT.ok;
     }

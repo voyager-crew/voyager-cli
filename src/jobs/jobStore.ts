@@ -1,6 +1,8 @@
 import {
+  isBridgeSite,
   type AccountPlan,
   type BridgeError,
+  type BridgeSite,
   type JobEvent,
   type JobEventType,
   type JobStatus,
@@ -49,6 +51,7 @@ export interface JobRecord {
 
 /** What `GET /v1/jobs/:id` returns: the protocol summary plus result and checkpoints. */
 export interface JobDetail extends JobSummary {
+  readonly site?: BridgeSite;
   readonly result?: Readonly<Record<string, unknown>>;
   readonly checkpoints: Readonly<Record<string, Readonly<Record<string, unknown>>>>;
   readonly outputDir: string;
@@ -191,12 +194,21 @@ export class JobStore {
   }
 
   detail(job: JobRecord): JobDetail {
+    const site =
+      isRecord(job.result) && isBridgeSite(job.result.site)
+        ? job.result.site
+        : isRecord(job.input) && isBridgeSite(job.input.site)
+          ? job.input.site
+          : undefined;
     return {
       ...summarize(job),
+      ...(site === undefined ? {} : { site }),
       ...(job.result === undefined ? {} : { result: job.result }),
       checkpoints: job.checkpoints,
       outputDir: this.outputDir(job.jobId),
-      ...(job.account === undefined ? {} : { account: job.account }),
+      ...((site ?? 'chatgpt') === 'chatgpt' && job.account !== undefined
+        ? { account: job.account }
+        : {}),
     };
   }
 
