@@ -1,5 +1,6 @@
 import {
   BRIDGE_PATHS,
+  BRIDGE_SITES,
   EXTENSION_OFFLINE_MS,
   type CommandsResponse,
   type StatusResponse,
@@ -38,9 +39,26 @@ export async function statusCommand(paths: StatePaths, argv: readonly string[]):
         ? ''
         : `, seen ${Math.max(0, Math.round((Date.now() - seenAt) / 60_000))} min ago`;
     printLine(`${describeAccount(ext.account)}${ext.account ? age : ''}`);
+    for (const line of statusSiteLines(status)) printLine(line);
   }
   for (const line of statusJobLines(status)) printLine(line);
   return 0;
+}
+
+/** Per-site bridge summary when the extension reports multi-site status. */
+export function statusSiteLines(status: ServeStatus): string[] {
+  const sites = status.extension.sites;
+  if (sites === undefined) return [];
+  const lines: string[] = [];
+  for (const site of BRIDGE_SITES) {
+    const entry = sites[site];
+    if (entry === undefined) continue;
+    const state = entry.enabled ? 'enabled' : 'disabled';
+    lines.push(
+      `site ${site}: ${state}, policy rev ${entry.policy.revision} (${entry.policy.state}), ${entry.ops.length} ops`,
+    );
+  }
+  return lines;
 }
 
 /** The active jobs and, while the extension is around, how many may run at once. */
@@ -111,7 +129,7 @@ export async function warnIfExtensionAway(
   const status = await client.request<StatusResponse>('GET', BRIDGE_PATHS.status);
   const last = status.extension.lastPollAt;
   if (status.extension.paired && (last === null || Date.now() - last > EXTENSION_OFFLINE_MS)) {
-    note('Waiting for the extension to connect (is the browser open with the ChatGPT bridge on?)…');
+    note('Waiting for the extension to connect (is the browser open with the Voyager bridge on?)…');
   }
   return status;
 }

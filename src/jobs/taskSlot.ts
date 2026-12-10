@@ -16,9 +16,11 @@
 import {
   bridgeError,
   EXTENSION_OFFLINE_MS,
+  isBridgeSite,
   OP_VERSIONS,
   TASK_ACK_DEADLINE_MS,
   validateOpResult,
+  type BridgeSite,
   type BridgeTask,
   type Envelope,
   type ErrorCode,
@@ -26,12 +28,14 @@ import {
   type OpName,
   type PolicyState,
   type PollResponse,
+  type SiteBridgeStatus,
   type ValidatedBridgeTask,
 } from '@voyager-crew/bridge-protocol';
 
-import { policyFailure } from '../server/extensionState';
+import { checkOpGate } from '../server/extensionState';
 import { BridgeFailure, failure } from '../util/errors';
 import { newId } from '../util/ids';
+import { isRecord } from '../util/isRecord';
 
 export interface TaskSlotOptions {
   readonly now?: () => number;
@@ -47,6 +51,7 @@ type TaskState = 'queued' | 'dispatched' | 'acked' | 'running';
 
 interface Entry {
   readonly task: { -readonly [K in keyof BridgeTask]: BridgeTask[K] };
+  readonly site?: BridgeSite;
   state: TaskState;
   delivered: boolean;
   abandoned?: ErrorCode;
@@ -67,6 +72,7 @@ export interface PollView {
   /** Ops the extension declared; null until it has polled once. */
   readonly ops: ReadonlySet<OpName> | null;
   readonly policy: PolicyState;
+  readonly sites?: Readonly<Partial<Record<BridgeSite, SiteBridgeStatus>>> | null;
 }
 
 export interface RunTaskInput {
@@ -76,6 +82,7 @@ export interface RunTaskInput {
   readonly params: unknown;
   readonly deadlineMs: number;
   readonly signal?: AbortSignal;
+  readonly site?: BridgeSite;
   readonly onProgress?: (event: Readonly<Record<string, unknown>>) => void;
 }
 
@@ -128,6 +135,9 @@ export class TaskSlot {
     if (input.signal?.aborted) throw failure('cancelled', 'job was cancelled');
     if (this.taskOf(input.jobId) !== undefined) return this.run(input);
     return new Promise<unknown>((resolve, reject) => {
+      const site =
+        input.site ??
+        (isRecord(input.params) && isBridgeSite(input.params.site) ? input.params.site : undefined);
       const entry: Entry = {
         task: {
           taskId: newId('t'),
@@ -139,6 +149,7 @@ export class TaskSlot {
           issuedAt: 0,
         },
         state: 'queued',
+        ...(site === undefined ? {} : { site }),
         delivered: false,
         abortDelivered: false,
         abortSentAt: 0,
@@ -243,26 +254,20 @@ export class TaskSlot {
       clearTimeout(entry.ackTimer);
       return false;
     }
-    if (entry.state === 'queued') {
-      const refused = policyFailure(view.policy, entry.task.op);
+    if (entry.state === 'queued' || entry.state === 'dispatched') {
+      const refused = checkOpGate(
+        { policy: view.policy, ops: view.ops, sites: view.sites },
+        entry.task.op,
+        entry.site,
+      );
       if (refused !== undefined) {
         this.settle(entry, refused);
         this.release(entry);
         return false;
       }
-      if (view.ops !== null && !view.ops.has(entry.task.op)) {
-        this.settle(
-          entry,
-          failure('unsupported-op', `the extension does not offer ${entry.task.op}`, {
-            available: [...view.ops],
-          }),
-        );
-        this.release(entry);
-        return false;
-      }
       return true;
     }
-    return entry.state === 'dispatched';
+    return false;
   }
 
   private sendAbort(entry: Entry): PollResponse {
