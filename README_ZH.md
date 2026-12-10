@@ -100,6 +100,47 @@ voyager ask --repo owner/name "CI 为什么挂了？"       # 让 ChatGPT 的 Gi
 这时 voyager 以退出码 3 停下，并给出对话链接，你去那里点。插件 2.2.0 及以上，加 `--approve-apps always` 就由插件替你点「始终允许」，
 `--approve-apps once` 点「允许一次」。点过「始终允许」，这张卡之后也可能再出现。
 
+## Google 站点（Gemini / Flow / Flow Music / NotebookLM / AI Studio）
+
+除了 ChatGPT，Voyager CLI 也通过同一个本地桥驱动 Google 的 AI 站点，每个站点一个命令。每个站点要先在 Voyager 弹窗里打开。
+
+```sh
+# Gemini（模型：auto / hydrogen / neon / carbon，或菜单上的文字）
+voyager gemini --model neon --thinking high --tool search --tool canvas "设计一个状态机"
+voyager gemini --gem <gemId|url> --temp "帮我润色这段话"
+voyager gemini --tool deep-research "调研一下..."
+
+# Google Flow（不给 --project 就新建一个以提示词命名的项目）
+voyager flow --media video --model "Omni 1.2 Flash" --resolution 720p --duration 8s "黎明时分的一只纸船"
+voyager project list --site flow
+voyager read https://flow.google.com/project/<uuid>
+
+# Flow Music（音轨下载到 files/）
+voyager flowmusic --model "Lyria 3.5" --length 2m --instrumental "118 BPM 合成器浪潮"
+voyager read https://www.flowmusic.app/session/<id>
+
+# NotebookLM 与 Gemini 笔记本
+voyager notebook list
+voyager notebook create "论文资料"
+voyager notebooklm --notebook "论文资料" --source ./paper.pdf "总结核心结论"
+voyager gemini --notebook "论文资料" "对比第 2 节和第 3 节"
+
+# Google AI Studio（任意模型 id：文字、图片、视频、音乐）
+voyager aistudio --model gemini-4-neon --no-search --system @rules.md "解释这个报错"
+voyager aistudio --model lyria-3.5 "温暖的 lo-fi 钢琴循环，85 bpm"
+
+# 读取与按站点独立的 --continue
+voyager read https://gemini.google.com/app/<id> --include-thoughts
+voyager gemini --continue "补充一下边界情况"
+```
+
+- `--continue` 接着这个站点最近一次成功的对话，各站点互不覆盖。
+- 页面显示了思考过程时，会在 `response.md` 旁存一份 `thoughts.md`。
+- 新的 Gemini 对话是 **Chat 模式**；要 Task 模式就加 `--mode task`（不能和 `--temp` 一起用）。
+- Flow 新项目默认开着 Flow Agent；不加 `--agent`，voyager 会把它关掉。
+- AI Studio 从不保存音乐会话：结果标着 `ephemeral`，不能接着问。
+- `voyager status` 显示每个站点的开关、策略版本和可用操作。
+
 ## 给 agent 用
 
 Claude Code、Codex 以及任何能运行终端命令的 agent 都能用 Voyager CLI。先装上教它们怎么用的 skill：
@@ -112,7 +153,7 @@ npx skills add voyager-crew/voyager-cli
 `--chat` 加上次拿到的对话 id，而不是 `--continue`。
 
 默认同一时间只跑一个任务。在 Voyager 弹窗的 **本地桥接** 卡片里打开 **并行运行任务**（2.2.1 之后发布的
-Voyager 版本），并在那里选好同时跑几个（2 到 10 个）后，这么多任务同时进行，各用自己的 ChatGPT 标签页：几个
+Voyager 版本），并在那里选好同时跑几个（2 到 10 个）后，这么多任务同时进行，各用自己的目标站点标签页：几个
 agent 可以同时提问，回复一起等；输入和点击仍会轮流进行。轮到自己之前，任务会一直等到另一个任务的那一步
 允许用完的时间（大文件上传最长 10 分钟）；只有那个任务超时卡住，才在自己这一步之前按 busy 停下（退出码 5）。往同一个对话里的两次提问、两次项目改动不会同时进行，后来的那个按 busy 拒绝（退出码 5）。
 想少跑几个，在 `~/.voyager/config.json` 里写 `"maxParallelJobs": 2`；每个在跑的任务都是一次单独的 Pro 请求。
@@ -122,9 +163,10 @@ agent 可以同时提问，回复一起等；输入和点击仍会轮流进行�
 
 ## 须知
 
-- `ask`、`read` 和所有 `project` 命令都会自己打开一个 ChatGPT 标签页，结束时关掉，失败了也关；
-  想留着就加 `--keep-tab`。如果 ChatGPT 要求登录或人机验证，Voyager CLI 会停下来、留着那个
-  标签页并告诉你（退出码 3），不会绕过。
+- `ask`、`read`、`notebook` 和所有 `project` 命令都会在目标 AI 站点（ChatGPT、Gemini、Google Flow、
+  Flow Music 或 NotebookLM）上打开自己的标签页，结束时关掉，失败了也关；想留着就加 `--keep-tab`。
+  需要人工处理的标签页会自动保留：例如目标站点要求登录或人机验证（退出码 3），以及发送状态未确认
+  （`send-unverified`，退出码 2）；Voyager CLI 不会绕过。
 - 扩展的页面数据缺失或超过 24 小时未更新时，会拒绝新任务（`policy-stale`）。这时命令会先从 voyager.nagi.fun 刷新一次再继续；刷新失败就在发送前停下并说明原因，之后可以用 `voyager call catalog.refresh` 重试。
 - `voyager update` 把能更新的都更新一遍：命令行本身（用 npm 全局安装时）、`voyager serve`
   （没有任务在跑时重启）和扩展的页面数据（立即重新获取，不等下一次定时检查）。扩展本身由浏览器的

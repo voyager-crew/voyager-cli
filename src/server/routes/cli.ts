@@ -70,6 +70,7 @@ export function cliRoutes(core: ServerCore): Route[] {
             policy: extension.policy,
             account: extension.account,
             maxTasks: extension.maxTasks,
+            ...(extension.sites === null ? {} : { sites: extension.sites }),
           },
           ...(activeJob === undefined ? {} : { activeJob, activeJobs }),
           maxJobs: jobCapacity(extension.maxTasks, maxParallelJobs),

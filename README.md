@@ -116,6 +116,48 @@ Before some app actions, such as writing a file to Drive, ChatGPT stops the repl
 you answer it. With Voyager 2.2.0 or later, pass `--approve-apps always` to have the extension click "Always allow" for you, or
 `--approve-apps once` for "Allow once". The card can come back after "Always allow".
 
+## Google sites (Gemini / Flow / Flow Music / NotebookLM / AI Studio)
+
+Alongside ChatGPT, Voyager CLI drives Google's AI sites through the same local bridge, one command
+per site. Turn each site on in the Voyager popup.
+
+```sh
+# Gemini (models: auto / hydrogen / neon / carbon, or the menu text)
+voyager gemini --model neon --thinking high --tool search --tool canvas "Design a state machine"
+voyager gemini --gem <gemId|url> --temp "Review this draft"
+voyager gemini --tool deep-research "Survey recent papers on ..."
+
+# Google Flow (a new project named from the prompt, or --project)
+voyager flow --media video --model "Omni 1.2 Flash" --resolution 720p --duration 8s "a paper boat at dawn"
+voyager project list --site flow
+voyager read https://flow.google.com/project/<uuid>
+
+# Flow Music (tracks downloaded to files/)
+voyager flowmusic --model "Lyria 3.5" --length 2m --instrumental "118 BPM synthwave"
+voyager read https://www.flowmusic.app/session/<id>
+
+# NotebookLM & Gemini notebooks
+voyager notebook list
+voyager notebook create "Paper Notes"
+voyager notebooklm --notebook "Paper Notes" --source ./paper.pdf "Summarize the key findings"
+voyager gemini --notebook "Paper Notes" "Compare section 2 and 3"
+
+# Google AI Studio (any model id: text, image, video or music)
+voyager aistudio --model gemini-4-neon --no-search --system @rules.md "Explain this error"
+voyager aistudio --model lyria-3.5 "warm lo-fi piano loop, 85 bpm"
+
+# Reading and per-site --continue
+voyager read https://gemini.google.com/app/<id> --include-thoughts
+voyager gemini --continue "Add edge cases"
+```
+
+- `--continue` takes the last succeeded conversation of that site; sites never overwrite each other's.
+- The page's thinking, when it shows any, is saved as `thoughts.md` beside `response.md`.
+- New Gemini conversations are in **Chat mode**; pass `--mode task` for Task mode (not with `--temp`).
+- New Flow projects open with Flow Agent on; voyager turns it off unless you pass `--agent`.
+- AI Studio never saves music sessions: their result is `ephemeral` and cannot be continued.
+- `voyager status` shows each site's switch, policy revision and available ops.
+
 ## Using it from an agent
 
 Claude Code, Codex and any other agent that can run shell commands can use Voyager CLI. Install
@@ -131,7 +173,7 @@ up with `--chat` and the conversation id it got rather than `--continue`.
 
 One job runs at a time, unless you turn on **Run jobs in parallel** in the **Local bridge** card of
 the Voyager popup (a Voyager release later than 2.2.1) and choose there how many run at once, from
-2 to 10. Then that many jobs run side by side, each in its own ChatGPT tab, so several agents can
+2 to 10. Then that many jobs run side by side, each in its own browser tab on the target site, so several agents can
 ask at once and their replies are awaited together; typing and clicking still take turns. A job
 waits for its turn as long as the other job's step may take (a large upload, up to 10 minutes),
 and stops as busy (exit 5) before its own step only when that job is stuck past it. Two asks
@@ -145,10 +187,11 @@ reported it.
 
 ## Good to know
 
-- `ask`, `read` and every `project` command open their own ChatGPT tab and close it when they
-  end, also after a failure; pass `--keep-tab` to leave it open. If ChatGPT asks you to sign in
-  or solve a challenge, Voyager CLI stops, leaves that tab open and says so (exit 3); it never
-  works around it.
+- `ask`, `read`, `notebook`, and every `project` command open their own tab on the target AI site
+  (ChatGPT, Gemini, Google Flow, Flow Music, or NotebookLM) and close it when they end, also after
+  a failure; pass `--keep-tab` to leave it open. Tabs that need a person to act stay open by
+  themselves: sign-in or a challenge (exit 3), and `send-unverified` (exit 2, when confirmation was
+  lost after send); Voyager CLI never works around them.
 - The extension refuses jobs while its page data is missing or over 24 hours old (`policy-stale`).
   Commands then refresh it once from voyager.nagi.fun and go on; if that fails, they stop before
   sending anything and say why. `voyager call catalog.refresh` tries again.

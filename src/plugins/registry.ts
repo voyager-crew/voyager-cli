@@ -1,11 +1,19 @@
 import { askPlugin } from '../../plugins/ask/index';
+import { notebookPlugin } from '../../plugins/notebook/index';
 import { projectPlugin } from '../../plugins/project/index';
 import { readPlugin } from '../../plugins/read/index';
+import { sitesPlugin } from '../../plugins/sites/index';
 import type { CommandDef, VoyagerPlugin } from './api';
 import { CALL_PLUGIN, callPlugin } from './callPlugin';
 
 /** Official plugins ship in the package. Third-party npm plugins load here in Phase C. */
-export const OFFICIAL_PLUGINS: readonly VoyagerPlugin[] = [askPlugin, readPlugin, projectPlugin];
+export const OFFICIAL_PLUGINS: readonly VoyagerPlugin[] = [
+  askPlugin,
+  sitesPlugin,
+  readPlugin,
+  projectPlugin,
+  notebookPlugin,
+];
 
 export class PluginRegistry {
   private readonly plugins = new Map<string, VoyagerPlugin>();
