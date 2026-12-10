@@ -12,6 +12,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { askPlugin, type AskInput } from '../plugins/ask/index';
 import { presentResponse } from '../plugins/shared/response';
+import { sitesPlugin } from '../plugins/sites/index';
 import { parse, WAIT_OPTIONS } from '../src/cli/args';
 import type { JobDetail } from '../src/jobs/jobStore';
 import type { ForegroundContext } from '../src/plugins/api';
@@ -37,6 +38,11 @@ function fg(): ForegroundContext {
     note: () => {},
     lastConversation: async () => undefined,
   };
+}
+
+function prepareGemini(argv: string[]): Promise<AskInput> {
+  const def = sitesPlugin.commands.gemini;
+  return def.prepare(fg(), parse(argv, { ...WAIT_OPTIONS, ...def.options }));
 }
 
 function prepareAsk(argv: string[]): Promise<AskInput> {
@@ -78,14 +84,8 @@ async function submitAndFinish(
 describe('Gemini mode selection and reporting', () => {
   it('defaults new Gemini asks to chat mode with clean mode reporting and no warning', async () => {
     const { t, fake } = await setupMultiSite();
-    const input = await prepareAsk([
-      '--site',
-      'gemini',
-      '--model',
-      '4-hydrogen',
-      'Explain a concept',
-    ]);
-    const job = await submitAndFinish(t, 'ask', 'ask', input);
+    const input = await prepareGemini(['--model', '4-hydrogen', 'Explain a concept']);
+    const job = await submitAndFinish(t, 'sites', 'gemini', input);
 
     expect(job.status).toBe('succeeded');
     expect(job.result?.mode).toEqual({
@@ -116,9 +116,9 @@ describe('Gemini mode selection and reporting', () => {
 
     const job = await submitAndFinish(
       t,
-      'ask',
-      'ask',
-      await prepareAsk(['--site', 'gemini', 'Default chat ask']),
+      'sites',
+      'gemini',
+      await prepareGemini(['Default chat ask']),
     );
 
     expect(job.status).toBe('succeeded');
@@ -135,17 +135,9 @@ describe('Gemini mode selection and reporting', () => {
     const { t, fake } = await setupMultiSite();
     const job = await submitAndFinish(
       t,
-      'ask',
-      'ask',
-      await prepareAsk([
-        '--site',
-        'gemini',
-        '--model',
-        '4-hydrogen',
-        '--mode',
-        'task',
-        'Plan a refactor',
-      ]),
+      'sites',
+      'gemini',
+      await prepareGemini(['--model', '4-hydrogen', '--mode', 'task', 'Plan a refactor']),
     );
 
     expect(job.status).toBe('succeeded');
@@ -166,9 +158,9 @@ describe('Gemini mode selection and reporting', () => {
     const { t, fake } = await setupMultiSite();
     const job = await submitAndFinish(
       t,
-      'ask',
-      'ask',
-      await prepareAsk(['--site', 'gemini', '--temp', 'Quick private question']),
+      'sites',
+      'gemini',
+      await prepareGemini(['--temp', 'Quick private question']),
     );
 
     expect(job.status).toBe('succeeded');
@@ -181,15 +173,13 @@ describe('Gemini mode selection and reporting', () => {
   });
 
   it('fails fast with mode-unavailable when --mode task and --temp are combined on Gemini', async () => {
-    await expect(
-      prepareAsk(['--site', 'gemini', '--temp', '--mode', 'task', 'hi']),
-    ).rejects.toMatchObject({
+    await expect(prepareGemini(['--temp', '--mode', 'task', 'hi'])).rejects.toMatchObject({
       code: 'mode-unavailable',
       message: 'Gemini Temporary Chat does not support task mode.',
     });
 
     const { t, fake } = await setupMultiSite();
-    const job = await submitAndFinish(t, 'ask', 'ask', {
+    const job = await submitAndFinish(t, 'sites', 'gemini', {
       site: 'gemini',
       tempChat: true,
       mode: 'task',
@@ -208,9 +198,9 @@ describe('Gemini mode selection and reporting', () => {
     const { t, fake } = await setupMultiSite();
     const job = await submitAndFinish(
       t,
-      'ask',
-      'ask',
-      await prepareAsk(['--site', 'gemini', '--mode', 'chat', 'Casual chat']),
+      'sites',
+      'gemini',
+      await prepareGemini(['--mode', 'chat', 'Casual chat']),
     );
 
     expect(job.status).toBe('succeeded');
@@ -226,9 +216,9 @@ describe('Gemini mode selection and reporting', () => {
     const { t } = await setupMultiSite();
     const job = await submitAndFinish(
       t,
-      'ask',
-      'ask',
-      await prepareAsk(['--chat', 'https://gemini.google.com/app/existing-1', 'Follow up']),
+      'sites',
+      'gemini',
+      await prepareGemini(['--chat', 'https://gemini.google.com/app/existing-1', 'Follow up']),
     );
 
     expect(job.status).toBe('succeeded');

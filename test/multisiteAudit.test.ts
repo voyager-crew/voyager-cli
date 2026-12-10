@@ -19,9 +19,10 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { askPlugin, type AskInput } from '../plugins/ask/index';
+import type { AskInput } from '../plugins/ask/index';
 import { notebookPlugin } from '../plugins/notebook/index';
 import { projectPlugin } from '../plugins/project/index';
+import { sitesPlugin } from '../plugins/sites/index';
 import { parse, WAIT_OPTIONS } from '../src/cli/args';
 import { submitWithFreshPolicy } from '../src/cli/policyRefresh';
 import { ServeClient } from '../src/client/serveClient';
@@ -61,8 +62,11 @@ function fg(stagingRoot?: string): ForegroundContext {
   };
 }
 
-function prepareAsk(argv: string[]): Promise<AskInput> {
-  const def = askPlugin.commands.ask;
+function prepareSite(
+  command: keyof typeof sitesPlugin.commands,
+  argv: string[],
+): Promise<AskInput> {
+  const def = sitesPlugin.commands[command];
   return def.prepare(fg(), parse(argv, { ...WAIT_OPTIONS, ...def.options }));
 }
 
@@ -153,9 +157,9 @@ describe('audit fixes', () => {
     // Named notebook: conversation.open MUST precede project.list and project.open
     const namedJob = await submitAndFinish(
       t,
-      'ask',
-      'ask',
-      await prepareAsk(['--notebook', 'Paper Notes', 'Summarize']),
+      'sites',
+      'notebooklm',
+      await prepareSite('notebooklm', ['--notebook', 'Paper Notes', 'Summarize']),
     );
     expect(namedJob.status).toBe('succeeded');
     expect(fake.tasks.map((task) => task.op)).toEqual([
@@ -172,9 +176,9 @@ describe('audit fixes', () => {
     fake.tasks.length = 0;
     const uuidJob = await submitAndFinish(
       t,
-      'ask',
-      'ask',
-      await prepareAsk(['--notebook', UUID, 'Summarize direct']),
+      'sites',
+      'notebooklm',
+      await prepareSite('notebooklm', ['--notebook', UUID, 'Summarize direct']),
     );
     expect(uuidJob.status).toBe('succeeded');
     expect(fake.tasks[0]?.params).toEqual({ site: 'notebooklm', new: true, projectId: UUID });
@@ -185,9 +189,9 @@ describe('audit fixes', () => {
     fake.tasks.length = 0;
     const freshFlow = await submitAndFinish(
       t,
-      'ask',
-      'ask',
-      await prepareAsk(['--media', 'image', 'Geometric logo']),
+      'sites',
+      'flow',
+      await prepareSite('flow', ['--media', 'image', 'Geometric logo']),
     );
     expect(freshFlow.status).toBe('succeeded');
     expect(fake.tasks.map((task) => task.op)).toEqual([
@@ -234,9 +238,9 @@ describe('audit fixes', () => {
     // Gemini succeeds immediately while ChatGPT is stale
     const geminiJob = await submitAndFinish(
       t,
-      'ask',
-      'ask',
-      await prepareAsk(['--site', 'gemini', 'Hi Gemini']),
+      'sites',
+      'gemini',
+      await prepareSite('gemini', ['Hi Gemini']),
     );
     expect(geminiJob.status).toBe('succeeded');
 
@@ -278,15 +282,15 @@ describe('audit fixes', () => {
 
     const flowJob = await submitAndFinish(
       t,
-      'ask',
-      'ask',
-      await prepareAsk(['--media', 'image', '--ratio', '1:1', 'Minimalist cube']),
+      'sites',
+      'flow',
+      await prepareSite('flow', ['--media', 'image', '--aspect', '1:1', 'Minimalist cube']),
     );
     expect(flowJob.status).toBe('succeeded');
     const select = fake.tasks.find((task) => task.op === 'model.select');
     expect(select?.params).toEqual({
       target: { mode: 'chat', model: 'current' },
-      options: { mediaMode: 'image', aspectRatio: '1:1' },
+      options: { mediaMode: 'image', aspectRatio: '1:1', agentMode: false },
       capturePrevious: true,
     });
   });
@@ -298,6 +302,7 @@ describe('audit fixes', () => {
       flow: 'flow.google.com',
       flowmusic: 'www.flowmusic.app',
       notebooklm: 'notebook.google.com',
+      aistudio: 'aistudio.google.com',
     });
   });
 });

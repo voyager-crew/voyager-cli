@@ -19,6 +19,7 @@ import { notebookPlugin } from '../plugins/notebook/index';
 import { projectPlugin } from '../plugins/project/index';
 import { readPlugin } from '../plugins/read/index';
 import { externalContentNotice, presentResponse } from '../plugins/shared/response';
+import { sitesPlugin } from '../plugins/sites/index';
 import { parse, WAIT_OPTIONS } from '../src/cli/args';
 import { statusSiteLines } from '../src/cli/commands/info';
 import { submitWithFreshPolicy } from '../src/cli/policyRefresh';
@@ -41,7 +42,6 @@ let t: TestServer | undefined;
 let fake: FakeExtension | undefined;
 afterEach(async () => {
   vi.restoreAllMocks();
-  delete process.env.VOYAGER_SITE;
   await fake?.stop();
   await t?.close();
   fake = undefined;
@@ -60,6 +60,15 @@ function fg(overrides: Partial<ForegroundContext> = {}): ForegroundContext {
 
 function prepareAsk(argv: string[], context = fg()): Promise<AskInput> {
   const def = askPlugin.commands.ask;
+  return def.prepare(context, parse(argv, { ...WAIT_OPTIONS, ...def.options }));
+}
+
+function prepareSite(
+  command: keyof typeof sitesPlugin.commands,
+  argv: string[],
+  context = fg(),
+): Promise<AskInput> {
+  const def = sitesPlugin.commands[command];
   return def.prepare(context, parse(argv, { ...WAIT_OPTIONS, ...def.options }));
 }
 
@@ -200,15 +209,14 @@ describe('multi-site conversationRef parsing', () => {
   });
 });
 
-describe('multi-site ask prepare & auto-inference', () => {
-  it('auto-infers site from URL, Gemini flags, Flow flags, Notebook flag, and VOYAGER_SITE', async () => {
-    expect(await prepareAsk(['--chat', 'https://gemini.google.com/app/g-1', 'hi'])).toMatchObject({
-      site: 'gemini',
-      conversationId: 'g-1',
-    });
+describe('site commands prepare', () => {
+  it('reads each site command into an input for its site', async () => {
+    expect(
+      await prepareSite('gemini', ['--chat', 'https://gemini.google.com/app/g-1', 'hi']),
+    ).toMatchObject({ site: 'gemini', conversationId: 'g-1' });
 
     expect(
-      await prepareAsk([
+      await prepareSite('gemini', [
         '--tool',
         'search',
         '--tool',
@@ -226,23 +234,23 @@ describe('multi-site ask prepare & auto-inference', () => {
     });
 
     expect(
-      await prepareAsk([
+      await prepareSite('flow', [
         '--media',
         'video',
         '--video-type',
         'frames',
-        '--ratio',
+        '--aspect',
         '16:9',
         '--duration',
         '8s',
         '--count',
         '2',
-        '--agent-mode',
+        '--agent',
         'sunrise',
       ]),
     ).toMatchObject({
       site: 'flow',
-      mediaOptions: {
+      modelOptions: {
         mediaMode: 'video',
         videoType: 'frames',
         aspectRatio: '16:9',
@@ -252,36 +260,31 @@ describe('multi-site ask prepare & auto-inference', () => {
       },
     });
 
-    expect(await prepareAsk(['--notebook', 'Paper Notes', 'summarize'])).toMatchObject({
-      site: 'notebooklm',
-      notebook: 'Paper Notes',
-    });
+    expect(
+      await prepareSite('notebooklm', ['--notebook', 'Paper Notes', 'summarize']),
+    ).toMatchObject({ site: 'notebooklm', notebook: 'Paper Notes' });
 
     expect(
-      await prepareAsk(['--site', 'gemini', '--notebook', 'Gemini Notebook', 'summarize']),
-    ).toMatchObject({
-      site: 'gemini',
-      notebook: 'Gemini Notebook',
-    });
+      await prepareSite('gemini', ['--notebook', 'Gemini Notebook', 'summarize']),
+    ).toMatchObject({ site: 'gemini', notebook: 'Gemini Notebook' });
 
-    process.env.VOYAGER_SITE = 'flowmusic';
-    expect(await prepareAsk(['synthwave'])).toMatchObject({ site: 'flowmusic' });
+    expect(await prepareSite('flowmusic', ['synthwave'])).toMatchObject({ site: 'flowmusic' });
   });
 
-  it('keeps ChatGPT default and rejects Gemini/Flow flags on ChatGPT', async () => {
+  it('keeps ask on ChatGPT and points Google links at their command', async () => {
     const chatgptInput = await prepareAsk(['hello']);
     expect(chatgptInput.site).toBeUndefined();
     expect(chatgptInput.model).toBe('pro');
 
-    await expect(prepareAsk(['--site', 'chatgpt', '--tool', 'canvas', 'hi'])).rejects.toMatchObject(
-      {
-        code: 'bad-request',
-      },
-    );
-    await expect(prepareAsk(['--site', 'chatgpt', '--notebook', 'nb', 'hi'])).rejects.toMatchObject(
-      {
-        code: 'bad-request',
-      },
+    for (const argv of [
+      ['--site', 'gemini', 'hi'],
+      ['--tool', 'canvas', 'hi'],
+      ['--notebook', 'nb', 'hi'],
+    ]) {
+      expect(() => prepareAsk(argv)).toThrow(expect.objectContaining({ code: 'bad-request' }));
+    }
+    await expect(prepareAsk(['--chat', 'https://gemini.google.com/app/g-1', 'hi'])).rejects.toThrow(
+      /voyager gemini --chat/,
     );
   });
 
@@ -325,8 +328,8 @@ describe('multi-site server gating, status, and policy refresh', () => {
     });
 
     const disabled = await t.cli('POST', BRIDGE_PATHS.jobs, {
-      plugin: 'ask',
-      command: 'ask',
+      plugin: 'sites',
+      command: 'flow',
       input: { site: 'flow', prompt: 'render', keepTab: false },
     });
     expect(errorCode(disabled)).toBe('bridge-disabled');
@@ -337,8 +340,8 @@ describe('multi-site server gating, status, and policy refresh', () => {
       client,
       () =>
         client.request<JobSubmitResponse>('POST', BRIDGE_PATHS.jobs, {
-          plugin: 'ask',
-          command: 'ask',
+          plugin: 'sites',
+          command: 'gemini',
           input: { site: 'gemini', prompt: 'hi', keepTab: false },
         }),
       'gemini',
@@ -352,9 +355,7 @@ describe('multi-site server gating, status, and policy refresh', () => {
 describe('multi-site jobs across all 5 sites', () => {
   it('runs Gemini ask with tools, thinking, mode, autoConfirmResearch, and thoughts.md', async () => {
     const { t, fake } = await setupMultiSite();
-    const input = await prepareAsk([
-      '--site',
-      'gemini',
+    const input = await prepareSite('gemini', [
       '--model',
       '4-hydrogen',
       '--thinking',
@@ -367,11 +368,10 @@ describe('multi-site jobs across all 5 sites', () => {
       'task',
       '--gem',
       'https://gemini.google.com/gem/gem_1',
-      '--include-thoughts',
       '--auto-confirm-research',
       'Design a parser',
     ]);
-    const job = await submitAndFinish(t, 'ask', 'ask', input);
+    const job = await submitAndFinish(t, 'sites', 'gemini', input);
 
     expect(job.status).toBe('succeeded');
     expect(job.result?.site).toBe('gemini');
@@ -414,23 +414,25 @@ describe('multi-site jobs across all 5 sites', () => {
 
   it('runs Flow and FlowMusic asks and downloads media files', async () => {
     const { t, fake } = await setupMultiSite();
-    const flowInput = await prepareAsk([
+    const flowInput = await prepareSite('flow', [
       '--model',
       'veo-3.1-lite',
       '--media',
       'video',
       '--video-type',
       'frames',
-      '--ratio',
+      '--aspect',
       '16:9',
       '--duration',
       '8s',
       '--count',
       '2',
-      '--agent-mode',
+      '--agent',
+      '--project',
+      'Flow Project',
       'Mountains at dawn',
     ]);
-    const flowJob = await submitAndFinish(t, 'ask', 'ask', flowInput);
+    const flowJob = await submitAndFinish(t, 'sites', 'flow', flowInput);
     expect(flowJob.status).toBe('succeeded');
     expect(flowJob.result?.site).toBe('flow');
     expect((flowJob.result?.response as { notice?: string } | undefined)?.notice).toBe(
@@ -440,8 +442,8 @@ describe('multi-site jobs across all 5 sites', () => {
     expect(flowJob.result?.files).toHaveLength(1);
     expect((flowJob.result?.files as { name: string }[] | undefined)?.[0]?.name).toBe('render.mp4');
 
-    const musicInput = await prepareAsk(['--site', 'flowmusic', '118 BPM synthwave']);
-    const musicJob = await submitAndFinish(t, 'ask', 'ask', musicInput);
+    const musicInput = await prepareSite('flowmusic', ['118 BPM synthwave']);
+    const musicJob = await submitAndFinish(t, 'sites', 'flowmusic', musicInput);
     expect(musicJob.status).toBe('succeeded');
     expect(musicJob.result?.site).toBe('flowmusic');
     expect((musicJob.result?.response as { notice?: string } | undefined)?.notice).toBe(
@@ -463,8 +465,8 @@ describe('multi-site jobs across all 5 sites', () => {
     expect(listJob.status).toBe('succeeded');
     expect(listJob.result?.projects).toEqual([{ projectId: UUID, name: 'Paper Notes' }]);
 
-    const askInput = await prepareAsk(['--notebook', 'Paper Notes', 'Summarize']);
-    const askJob = await submitAndFinish(t, 'ask', 'ask', askInput);
+    const askInput = await prepareSite('notebooklm', ['--notebook', 'Paper Notes', 'Summarize']);
+    const askJob = await submitAndFinish(t, 'sites', 'notebooklm', askInput);
     expect(askJob.status).toBe('succeeded');
     expect(askJob.result?.site).toBe('notebooklm');
     expect((askJob.result?.response as { notice?: string } | undefined)?.notice).toBe(
@@ -496,12 +498,7 @@ describe('multi-site jobs across all 5 sites', () => {
       command: 'ask',
       at: 1,
     });
-    await submitAndFinish(
-      t,
-      'ask',
-      'ask',
-      await prepareAsk(['--site', 'gemini', 'First Gemini turn']),
-    );
+    await submitAndFinish(t, 'sites', 'gemini', await prepareSite('gemini', ['First Gemini turn']));
     expect(await readLastConversation(t.paths, 'chatgpt')).toMatchObject({ conversationId: UUID });
     expect(await readLastConversation(t.paths, 'gemini')).toMatchObject({
       conversationId: 'gemini-conv-1',

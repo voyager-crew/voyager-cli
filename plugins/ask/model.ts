@@ -1,6 +1,6 @@
 /**
- * `voyager ask --model` and `--tool`: selects the model (plus `--thinking` and
- * Flow media options) and optional tools before attachments or sending.
+ * `--model` and `--tool`: selects the model (with `--thinking` and the site's
+ * settings) and optional tools before attachments or sending.
  */
 import type {
   BridgeSite,
@@ -72,18 +72,18 @@ export async function chooseSiteModel(
     readonly model?: string;
     readonly thinking?: string;
     readonly mode?: 'chat' | 'task';
-    readonly mediaOptions?: ModelSelectOptions;
+    readonly modelOptions?: ModelSelectOptions;
   },
 ): Promise<ModelReport> {
   if (
     options.site === 'chatgpt' &&
     options.thinking === undefined &&
-    options.mediaOptions === undefined
+    options.modelOptions === undefined
   ) {
     return chooseModel(ctx, (options.model ?? DEFAULT_ASK_MODEL) as AskModel);
   }
   const hasModel = options.model !== undefined && options.model !== 'current';
-  if (!hasModel && options.thinking === undefined && options.mediaOptions === undefined) {
+  if (!hasModel && options.thinking === undefined && options.modelOptions === undefined) {
     return { requested: options.model ?? 'current', observed: null, previous: null };
   }
   const targetModel = hasModel
@@ -99,7 +99,7 @@ export async function chooseSiteModel(
       model: targetModel,
       ...(options.thinking === undefined ? {} : { thinking: options.thinking }),
     },
-    ...(options.mediaOptions === undefined ? {} : { options: options.mediaOptions }),
+    ...(options.modelOptions === undefined ? {} : { options: options.modelOptions }),
     capturePrevious: true,
   });
   return {
@@ -112,7 +112,8 @@ export async function chooseSiteModel(
 export async function selectTools(
   ctx: JobContext,
   tools: readonly string[] | undefined,
+  exclusive = false,
 ): Promise<ToolsSelectResult | undefined> {
-  if (tools === undefined || tools.length === 0) return undefined;
-  return ctx.ops.call('tools.select', { tools });
+  if (!exclusive && (tools === undefined || tools.length === 0)) return undefined;
+  return ctx.ops.call('tools.select', { tools: tools ?? [], ...(exclusive ? { exclusive } : {}) });
 }

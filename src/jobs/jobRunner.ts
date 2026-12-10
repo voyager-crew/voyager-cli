@@ -312,6 +312,8 @@ export class JobRunner {
   ): Promise<void> {
     const conversationId = result?.conversationId;
     if (this.deps.rememberConversation === undefined || typeof conversationId !== 'string') return;
+    // A placeholder id (a temporary chat, a music session) cannot be continued.
+    if (result?.ephemeral === true) return;
     const url = result?.conversationUrl;
     const site = isBridgeSite(result?.site) ? result.site : jobSiteOf(job.input);
     try {

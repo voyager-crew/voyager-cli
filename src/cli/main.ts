@@ -16,31 +16,44 @@ import { updateCommand } from './commands/update';
 import { exitForError } from './exitCodes';
 import { note, printJson, printLine } from './output';
 
-const USAGE = `voyager ${CLI_VERSION}: drive ChatGPT & Google AI (Gemini, Flow, Flow Music, NotebookLM) locally
+const USAGE = `voyager ${CLI_VERSION}: drive ChatGPT & Google AI (Gemini, Flow, Flow Music, NotebookLM, AI Studio) locally
 
 usage:
   voyager pair [--revoke]              pair the browser extension (one-time code)
-  voyager ask "<prompt>" [--json]      new conversation, send, wait, save response.md
-                                       and the files/media the reply offers under files/
-        [--site chatgpt|gemini|flow|flowmusic|notebooklm] (auto-inferred from URL/flags; or VOYAGER_SITE)
-        [--model <name>]               ChatGPT: pro|extra-high|high|medium|instant|current
-                                       Gemini: auto|hydrogen|4-hydrogen|neon|4-neon|carbon|4-carbon|current
-                                       Flow: nano-banana|nano-banana-2.1|omni|omni-1.2-flash|veo|veo-3.1-lite|current
-        [--thinking low|medium|high]   Gemini thinking level
-        [--tool <name>]...             Gemini tool (repeatable: search, canvas, deep-research, image, video, music, learning)
-        [--mode chat|task] [--temp]    conversation mode (new Gemini chats default to chat; --mode task opts into Task mode, not available with --temp)
-        [--gem <id|url>]               ask with a Gemini Gem
-        [--notebook <name|id>]         ask in a NotebookLM / Gemini notebook
-        [--media image|video|audio] [--video-type frames|ingredients] [--ratio 16:9] [--duration 8s] [--count 1..4] [--agent-mode]
-        [--include-thoughts]           write thoughts.md alongside response.md when available
-        [--auto-confirm-research]      auto-confirm Gemini Deep Research plan
+  voyager ask "<prompt>" [--json]      ChatGPT: new conversation, send, wait, save response.md
+                                       and the files the reply offers under files/
+        [--model pro|extra-high|high|medium|instant|current]
         [--attach <file|folder>]...    upload files; folders are zipped, credentials left out
         [--preset math | <file>]       prepend the math research opening or a UTF-8 text file
         [--dry-run]                    pack attachments and print the job input, send nothing
-        [--chat <link|id> | --continue] ask in an existing conversation, or the last one used (per site)
-        [--project <name|id>]          ask in a new chat of a project/notebook
+        [--chat <link|id> | --continue] ask in an existing conversation, or the last one used
+        [--project <name|id>]          ask in a new chat of a ChatGPT project
+        [--include-thoughts]           write thoughts.md alongside response.md when available
         [--no-files]                   ask or read: leave the reply's files on the site
         [--timeout 30m] [--no-wait] [--keep-tab]
+  voyager gemini|flow|flowmusic|notebooklm|aistudio --prompt "<prompt>" (or the words after it)
+                                       the same on Google's sites (turn each on in the popup);
+                                       images, videos and tracks go to files/, thinking to thoughts.md
+        [--attach <file>]... [--no-files] [--timeout 30m] [--no-wait] [--keep-tab] [--json]
+        [--chat <link|id> | --continue] (per site; not flow)
+    gemini    [--model auto|hydrogen|neon|carbon|<menu text>] [--thinking low|medium|high]
+              [--mode chat|task] [--temp] [--gem <id|url>] [--notebook <name|id|url>]
+              [--tool image|video|music|canvas|search|deep-research|learning]...
+              [--auto-confirm-research] (on with deep-research)
+    flow      [--media image|video] [--video-type frames|ingredients] [--aspect 16:9]
+              [--duration 8s] [--resolution 360p|720p] [--count 1-4] [--model <menu text>]
+              [--agent] (Flow Agent, off otherwise) [--project <name|id|url>]
+    flowmusic [--model "Lyria 3.5"|"Lyria 3 Pro"] [--lyrics standard|pro] [--producer standard|fast]
+              [--length 30s|2m|1m30s] [--instrumental] (both asked for in the prompt)
+    notebooklm [--notebook <name|id|url> | --new-notebook <name>] [--source <file>]...
+              [--tool fast-research|web|deep-research|audio-overview|video-overview|
+                      mind-map|study-guide|briefing|report]...
+    aistudio  --model <id> (e.g. gemini-4-neon, gemini-nano-banana-3, lyria-3.5)
+              [--thinking minimal|low|medium|high|extra-high] [--system <text|@file>]
+              [--tool search|url-context|code-execution|structured-outputs|function-calling|
+                      image-search]... [--no-search] (Google Search grounding is on by default)
+              [--aspect 16:9|auto] [--resolution 1K|720p] [--duration 4] [--count 1-8]
+              [--format images-only|images-and-text] [--background auto|opaque|transparent]
   voyager read <link|id> [--json]      save an existing conversation's last finished reply and its files
         [--site <site>] [--include-thoughts] [--no-files] [--keep-tab]
   voyager project list | create <name> | open <project> [--view chat|sources] | files <project>

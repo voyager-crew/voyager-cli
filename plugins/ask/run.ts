@@ -48,7 +48,16 @@ export interface AskInput {
   readonly notebook?: string;
   /** Ask in a new chat of this project (a name, an id or a link). */
   readonly project?: string;
-  readonly mediaOptions?: ModelSelectOptions;
+  /** Set beside the model in one `model.select`: Flow's media settings, AI Studio's run settings… */
+  readonly modelOptions?: ModelSelectOptions;
+  /** `tools.select` switches every tool not named off (AI Studio `--no-search`). */
+  readonly toolsExclusive?: boolean;
+  /** AI Studio: the model id a new chat opens with. */
+  readonly openModel?: string;
+  /** The name of the Flow project or NotebookLM notebook made when none is given (else from the prompt). */
+  readonly workspaceName?: string;
+  /** NotebookLM: files added to the notebook as sources (`project.upload`) before asking. */
+  readonly sources?: readonly StagedAttachment[];
   readonly includeThoughts?: boolean;
   readonly autoConfirmResearch?: boolean;
   /** `--no-files`: leave the files the reply offers in the site. */
@@ -125,6 +134,7 @@ function buildOpenParams(
   return {
     site,
     new: true,
+    ...(input.openModel === undefined ? {} : { model: input.openModel }),
     ...(input.tempChat === true ? { tempChat: true } : {}),
     ...(input.gemId === undefined ? {} : { gemId: input.gemId }),
     ...(directId === undefined
@@ -203,6 +213,7 @@ export async function runAsk(ctx: JobContext, input: AskInput): Promise<JobResul
   }
   const attachments = input.attachments ?? [];
   const blobs = await registerAll(ctx, attachments);
+  const sources = await registerAll(ctx, input.sources ?? []);
   const existing = input.conversationId;
   const targetRef = site === 'chatgpt' ? input.project : (input.notebook ?? input.project);
   const directId =
@@ -216,33 +227,8 @@ export async function runAsk(ctx: JobContext, input: AskInput): Promise<JobResul
       site === 'gemini' ? buildGeminiModeReport(input, existing, finalReady) : undefined;
     // Kept free of `conversationId`: that key in a checkpoint marks a sent prompt.
     await ctx.checkpoint('opened', { tabId: opened.tabId, url: opened.url });
-    if (site === 'chatgpt' && input.project !== undefined) {
-      const { projectId } = await resolveProject(ctx, input.project);
-      const shown = await callProjectOp(ctx, 'project.open', { projectId, view: 'chat' });
-      await ctx.checkpoint('project', { projectId, url: shown.url });
-    } else if (site !== 'chatgpt' && targetRef !== undefined && directId === undefined) {
-      const { projectId } = await resolveProject(ctx, targetRef, site);
-      const shown = await callProjectOp(
-        ctx,
-        'project.open',
-        { site, projectId, view: 'chat' },
-        { site },
-      );
-      await ctx.checkpoint('project', { projectId, url: shown.url });
-    } else if (
-      (site === 'flow' || site === 'notebooklm') &&
-      existing === undefined &&
-      targetRef === undefined &&
-      opened.ready.conversationId === null
-    ) {
-      const created = await callProjectOp(
-        ctx,
-        'project.create',
-        { site, name: defaultWorkspaceName(input.prompt) },
-        { site },
-      );
-      await ctx.checkpoint('project', { projectId: created.projectId, url: created.url });
-    }
+    const workspace = await openWorkspace(ctx, input, site, opened, targetRef, directId);
+    await uploadSources(ctx, site, workspace, sources);
     const result = await askInTab(ctx, input, {
       site,
       startedAt,
@@ -254,8 +240,78 @@ export async function runAsk(ctx: JobContext, input: AskInput): Promise<JobResul
       modeReport,
     });
     if (input.repo !== undefined) checkRepoReach(input.repo, result);
-    return result;
+    return workspace === undefined || site !== 'notebooklm'
+      ? result
+      : { ...result, data: { ...result.data, notebookId: workspace } };
   });
+}
+
+/**
+ * The project or notebook the chat goes in, opened by name or made new (Flow's
+ * home and NotebookLM's list have no composer); its id, when there is one.
+ */
+async function openWorkspace(
+  ctx: JobContext,
+  input: AskInput,
+  site: BridgeSite,
+  opened: ConversationOpenResult,
+  targetRef: string | undefined,
+  directId: string | undefined,
+): Promise<string | undefined> {
+  const existing = input.conversationId;
+  if (site === 'chatgpt' && input.project !== undefined) {
+    const { projectId } = await resolveProject(ctx, input.project);
+    const shown = await callProjectOp(ctx, 'project.open', { projectId, view: 'chat' });
+    await ctx.checkpoint('project', { projectId, url: shown.url });
+    return projectId;
+  }
+  if (site !== 'chatgpt' && targetRef !== undefined && directId === undefined) {
+    const { projectId } = await resolveProject(ctx, targetRef, site);
+    const shown = await callProjectOp(
+      ctx,
+      'project.open',
+      { site, projectId, view: 'chat' },
+      { site },
+    );
+    await ctx.checkpoint('project', { projectId, url: shown.url });
+    return projectId;
+  }
+  if (
+    (site === 'flow' || site === 'notebooklm') &&
+    existing === undefined &&
+    targetRef === undefined &&
+    opened.ready.conversationId === null
+  ) {
+    const created = await callProjectOp(
+      ctx,
+      'project.create',
+      { site, name: input.workspaceName ?? defaultWorkspaceName(input.prompt) },
+      { site },
+    );
+    await ctx.checkpoint('project', { projectId: created.projectId, url: created.url });
+    return created.projectId;
+  }
+  return directId;
+}
+
+async function uploadSources(
+  ctx: JobContext,
+  site: BridgeSite,
+  projectId: string | undefined,
+  sources: readonly BlobRef[],
+): Promise<void> {
+  if (sources.length === 0) return;
+  if (projectId === undefined) {
+    throw failure('bad-request', '--source needs a notebook to add the files to');
+  }
+  for (const blob of sources) {
+    const uploaded = await ctx.ops.call(
+      'project.upload',
+      { site, projectId, blob },
+      { timeoutMs: attachTimeoutMs(blob.size) },
+    );
+    await ctx.checkpoint(`source ${blob.name}`, { name: uploaded.uploaded.name });
+  }
 }
 
 async function askInTab(
@@ -287,9 +343,13 @@ async function askInTab(
       model: input.model,
       thinking: input.thinking,
       mode: input.mode ?? (site === 'gemini' && finalReady.mode === 'task' ? 'task' : undefined),
-      mediaOptions: input.mediaOptions,
+      modelOptions: input.modelOptions,
     });
-    const toolsResult: ToolsSelectResult | undefined = await selectTools(ctx, input.tools);
+    const toolsResult: ToolsSelectResult | undefined = await selectTools(
+      ctx,
+      input.tools,
+      input.toolsExclusive === true,
+    );
     if (blobs.length > 0) {
       const bytes = blobs.reduce((sum, blob) => sum + blob.size, 0);
       const attached = await ctx.ops.call(
@@ -333,11 +393,15 @@ async function askInTab(
     input.autoConfirmResearch === true,
   );
   const repliedAt = Date.now();
+  // AI Studio saves a new chat only after its reply: from here on its real id is the one to use.
+  const conversation = reply.conversation ?? sent;
+  const ephemeral = reply.conversation === undefined && sent.ephemeral === true;
+  if (reply.conversation !== undefined) await ctx.checkpoint('saved', { ...reply.conversation });
   const read = await ctx.ops.call('turns.read', {
-    conversationId: sent.conversationId,
+    conversationId: conversation.conversationId,
     assistantTurnKey: reply.assistantTurnKey,
   });
-  requireReplyContent(read, sent.conversationId, true);
+  requireReplyContent(read, conversation.conversationId, true);
 
   const saved = await saveResponse(ctx, read, {
     includeThoughts: input.includeThoughts === true,
@@ -345,7 +409,7 @@ async function askInTab(
   const { responsePath, thoughtsPath } = saved;
   await ctx.checkpoint('read', { assistantTurnKey: reply.assistantTurnKey, responsePath });
   const { files, failedFiles } = await saveReplyFiles(ctx, read, saved, {
-    conversationId: sent.conversationId,
+    conversationId: conversation.conversationId,
     assistantTurnKey: reply.assistantTurnKey,
     skip: input.noFiles === true,
   });
@@ -354,8 +418,10 @@ async function askInTab(
     data: {
       ...(site === 'chatgpt' ? {} : { site }),
       ...(modeReport === undefined ? {} : { mode: modeReport }),
-      conversationUrl: sent.url,
-      conversationId: sent.conversationId,
+      conversationUrl: conversation.url,
+      conversationId: conversation.conversationId,
+      // A placeholder id (a temporary chat, a music session): never offered to `--continue`.
+      ...(ephemeral ? { ephemeral: true } : {}),
       responsePath,
       ...(thoughtsPath === undefined ? {} : { thoughtsPath }),
       ...(tools === undefined ? {} : { tools }),
