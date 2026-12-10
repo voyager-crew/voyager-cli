@@ -18,6 +18,7 @@ export const SITE_HOSTS: Readonly<Record<BridgeSite, string>> = {
   flow: 'flow.google.com',
   flowmusic: 'www.flowmusic.app',
   notebooklm: 'notebook.google.com',
+  aistudio: 'aistudio.google.com',
 };
 
 /** Map a `catalog.refresh` host parameter to its canonical bridge site, if known. */
@@ -31,6 +32,7 @@ export const SITE_LABELS: Readonly<Record<BridgeSite, string>> = {
   flow: 'Google Flow',
   flowmusic: 'Flow Music',
   notebooklm: 'NotebookLM',
+  aistudio: 'Google AI Studio',
 };
 
 function resolveGateSite(

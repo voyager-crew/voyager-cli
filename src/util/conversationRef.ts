@@ -1,6 +1,6 @@
 /**
  * Conversation and workspace references across supported Voyager bridge sites
- * (`chatgpt`, `gemini`, `flow`, `flowmusic`, `notebooklm`). Anything malformed
+ * (`chatgpt`, `gemini`, `flow`, `flowmusic`, `notebooklm`, `aistudio`). Anything malformed
  * or from an unrecognized host is refused here before a tab opens.
  */
 import {
@@ -33,6 +33,8 @@ const GEMINI_GEM_PATH = /^(?:\/u\/[^/]+)?\/gem\/([^/]+)(?:\/([^/]+))?\/?$/;
 const NOTEBOOK_PATH = /^(?:\/u\/[^/]+)?\/notebook\/([^/]+)\/?$/;
 const FLOW_PROJECT_PATH = /^(?:\/u\/[^/]+)?\/project\/([^/]+)\/?$/;
 const FLOWMUSIC_PREFIXED_PATH = /^\/(?:session|track|chat|c|song|project)\/([^/]+)\/?$/;
+/** A saved AI Studio chat; `new_chat` and `new_music` are not saved yet. */
+const AISTUDIO_PROMPT_PATH = /^(?:\/u\/[^/]+)?\/prompts\/([^/]+)\/?$/;
 const FLOWMUSIC_BARE_PATH = /^\/([^/]+)\/?$/;
 const FLOWMUSIC_RESERVED_SEGMENTS: ReadonlySet<string> = new Set([
   'session',
@@ -78,6 +80,7 @@ export function siteForHostname(hostname: string): BridgeSite | undefined {
   if (host === 'flow.google.com') return 'flow';
   if (FLOWMUSIC_HOSTS.has(host)) return 'flowmusic';
   if (NOTEBOOKLM_HOSTS.has(host)) return 'notebooklm';
+  if (host === 'aistudio.google.com') return 'aistudio';
   return undefined;
 }
 
@@ -153,6 +156,14 @@ function fromSiteUrl(url: URL): ParsedConversationRef | undefined {
       : undefined;
   }
 
+  if (site === 'aistudio') {
+    const match = AISTUDIO_PROMPT_PATH.exec(url.pathname);
+    const id = match ? decodePart(match[1]) : undefined;
+    return id !== undefined && id !== 'new_chat' && usableId(id)
+      ? { site, conversationId: id, url: href }
+      : undefined;
+  }
+
   const notebook = NOTEBOOK_PATH.exec(url.pathname);
   const id = notebook ? decodePart(notebook[1]) : undefined;
   if (id === undefined || !NOTEBOOK_ID_PATTERN.test(id)) return undefined;
@@ -204,7 +215,7 @@ export function parseSiteConversationRef(
   const target = expectedSite ?? 'ChatGPT';
   throw failure(
     'bad-request',
-    `not a ${target} conversation: ${JSON.stringify(raw)}. Give a conversation link (chatgpt.com/c/<id>, gemini.google.com/app/<id>, flow.google.com/project/<uuid>, flowmusic.app/session/<id>, notebooklm.google.com/notebook/<uuid>) or id`,
+    `not a ${target} conversation: ${JSON.stringify(raw)}. Give a conversation link (chatgpt.com/c/<id>, gemini.google.com/app/<id>, flow.google.com/project/<uuid>, flowmusic.app/session/<id>, notebooklm.google.com/notebook/<uuid>, aistudio.google.com/prompts/<id>) or id`,
   );
 }
 
