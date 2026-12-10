@@ -100,41 +100,46 @@ voyager ask --repo owner/name "CI 为什么挂了？"       # 让 ChatGPT 的 Gi
 这时 voyager 以退出码 3 停下，并给出对话链接，你去那里点。插件 2.2.0 及以上，加 `--approve-apps always` 就由插件替你点「始终允许」，
 `--approve-apps once` 点「允许一次」。点过「始终允许」，这张卡之后也可能再出现。
 
-## 多站点 Google AI（Gemini / Flow / Flow Music / NotebookLM）
+## Google 站点（Gemini / Flow / Flow Music / NotebookLM / AI Studio）
 
-除了 ChatGPT，Voyager CLI 也支持通过同一个本地桥驱动 Google AI Pro/Ultra 网页端（通过 `--site` 指定，或根据链接/参数自动识别，也可用环境变量 `VOYAGER_SITE`）：
+除了 ChatGPT，Voyager CLI 也通过同一个本地桥驱动 Google 的 AI 站点，每个站点一个命令。每个站点要先在 Voyager 弹窗里打开。
 
 ```sh
-# Gemini（模型：auto / hydrogen / 4-hydrogen / neon / 4-neon / carbon / 4-carbon / current）
-voyager ask --site gemini --model 4-hydrogen --thinking high --tool search --tool canvas --include-thoughts "设计一个状态机"
-voyager ask --gem <gemId|url> --temp "帮我润色这段话"
-voyager ask --site gemini --tool deep-research --auto-confirm-research "调研一下..."
+# Gemini（模型：auto / hydrogen / neon / carbon，或菜单上的文字）
+voyager gemini --model neon --thinking high --tool search --tool canvas "设计一个状态机"
+voyager gemini --gem <gemId|url> --temp "帮我润色这段话"
+voyager gemini --tool deep-research "调研一下..."
 
-# Google Flow（项目管理与读取/批量下载已生成素材）
+# Google Flow（不给 --project 就新建一个以提示词命名的项目）
+voyager flow --media video --model "Omni 1.2 Flash" --resolution 720p --duration 8s "黎明时分的一只纸船"
 voyager project list --site flow
 voyager read https://flow.google.com/project/<uuid>
 
-# Flow Music（音频与分轨自动下载到 files/）
-voyager ask --site flowmusic "118 BPM 合成器浪潮纯音乐"
+# Flow Music（音轨下载到 files/）
+voyager flowmusic --model "Lyria 3.5" --length 2m --instrumental "118 BPM 合成器浪潮"
 voyager read https://www.flowmusic.app/session/<id>
 
 # NotebookLM 与 Gemini 笔记本
 voyager notebook list
 voyager notebook create "论文资料"
-voyager notebook upload "论文资料" ./paper.pdf
-voyager ask --notebook "论文资料" "总结核心结论"
-voyager ask --site gemini --notebook "论文资料" "对比第 2 节和第 3 节"
+voyager notebooklm --notebook "论文资料" --source ./paper.pdf "总结核心结论"
+voyager gemini --notebook "论文资料" "对比第 2 节和第 3 节"
+
+# Google AI Studio（任意模型 id：文字、图片、视频、音乐）
+voyager aistudio --model gemini-4-neon --no-search --system @rules.md "解释这个报错"
+voyager aistudio --model lyria-3.5 "温暖的 lo-fi 钢琴循环，85 bpm"
 
 # 读取与按站点独立的 --continue
 voyager read https://gemini.google.com/app/<id> --include-thoughts
-voyager ask --site gemini --continue "补充一下边界情况"
+voyager gemini --continue "补充一下边界情况"
 ```
 
-- `--continue` 按站点独立记录最近一次成功的对话，各个站点互不覆盖。
-- `--include-thoughts` 会在模型返回思考过程时在 `response.md` 旁保存 `thoughts.md`。
-- 新的 Gemini 对话默认使用 **Chat 模式**（Gemini 原生默认）；如需启用 Gemini Task 模式请显式传入 `--mode task`（不支持与 `--temp` 组合，同时传入会直接以 `mode-unavailable` 失败）。
-- **Google Flow 说明**：`flow.google.com` 的生成按钮要求浏览器真实用户手势（`event.isTrusted`），因此自动化提交新生成任务不受支持；请使用 `voyager` 管理 Flow 项目与读取/下载已生成素材（`voyager read <项目链接>`），并在真实浏览器交互中触发新的 Flow 生成。
-- `voyager status` 会显示各个已启用站点的策略版本与可用操作数量。
+- `--continue` 接着这个站点最近一次成功的对话，各站点互不覆盖。
+- 页面显示了思考过程时，会在 `response.md` 旁存一份 `thoughts.md`。
+- 新的 Gemini 对话是 **Chat 模式**；要 Task 模式就加 `--mode task`（不能和 `--temp` 一起用）。
+- Flow 新项目默认开着 Flow Agent；不加 `--agent`，voyager 会把它关掉。
+- AI Studio 从不保存音乐会话：结果标着 `ephemeral`，不能接着问。
+- `voyager status` 显示每个站点的开关、策略版本和可用操作。
 
 ## 给 agent 用
 

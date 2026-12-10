@@ -116,42 +116,47 @@ Before some app actions, such as writing a file to Drive, ChatGPT stops the repl
 you answer it. With Voyager 2.2.0 or later, pass `--approve-apps always` to have the extension click "Always allow" for you, or
 `--approve-apps once` for "Allow once". The card can come back after "Always allow".
 
-## Multi-site Google AI (Gemini / Flow / Flow Music / NotebookLM)
+## Google sites (Gemini / Flow / Flow Music / NotebookLM / AI Studio)
 
-Alongside ChatGPT, Voyager CLI can drive Google AI Pro/Ultra web apps through the same local bridge
-(using `--site`, inferred automatically from URLs/flags, or via `VOYAGER_SITE`):
+Alongside ChatGPT, Voyager CLI drives Google's AI sites through the same local bridge, one command
+per site. Turn each site on in the Voyager popup.
 
 ```sh
-# Gemini (models: auto / hydrogen / 4-hydrogen / neon / 4-neon / carbon / 4-carbon / current)
-voyager ask --site gemini --model 4-hydrogen --thinking high --tool search --tool canvas --include-thoughts "Design a state machine"
-voyager ask --gem <gemId|url> --temp "Review this draft"
-voyager ask --site gemini --tool deep-research --auto-confirm-research "Survey recent papers on ..."
+# Gemini (models: auto / hydrogen / neon / carbon, or the menu text)
+voyager gemini --model neon --thinking high --tool search --tool canvas "Design a state machine"
+voyager gemini --gem <gemId|url> --temp "Review this draft"
+voyager gemini --tool deep-research "Survey recent papers on ..."
 
-# Google Flow (project management and reading/downloading generated assets)
+# Google Flow (a new project named from the prompt, or --project)
+voyager flow --media video --model "Omni 1.2 Flash" --resolution 720p --duration 8s "a paper boat at dawn"
 voyager project list --site flow
 voyager read https://flow.google.com/project/<uuid>
 
-# Flow Music (audio and stems downloaded to files/)
-voyager ask --site flowmusic "118 BPM synthwave instrumental"
+# Flow Music (tracks downloaded to files/)
+voyager flowmusic --model "Lyria 3.5" --length 2m --instrumental "118 BPM synthwave"
 voyager read https://www.flowmusic.app/session/<id>
 
-# NotebookLM & Gemini Notebooks
+# NotebookLM & Gemini notebooks
 voyager notebook list
 voyager notebook create "Paper Notes"
-voyager notebook upload "Paper Notes" ./paper.pdf
-voyager ask --notebook "Paper Notes" "Summarize the key findings"
-voyager ask --site gemini --notebook "Paper Notes" "Compare section 2 and 3"
+voyager notebooklm --notebook "Paper Notes" --source ./paper.pdf "Summarize the key findings"
+voyager gemini --notebook "Paper Notes" "Compare section 2 and 3"
 
-# Multi-site read & per-site --continue
+# Google AI Studio (any model id: text, image, video or music)
+voyager aistudio --model gemini-4-neon --no-search --system @rules.md "Explain this error"
+voyager aistudio --model lyria-3.5 "warm lo-fi piano loop, 85 bpm"
+
+# Reading and per-site --continue
 voyager read https://gemini.google.com/app/<id> --include-thoughts
-voyager ask --site gemini --continue "Add edge cases"
+voyager gemini --continue "Add edge cases"
 ```
 
-- `--continue` tracks the last succeeded conversation independently per site (`chatgpt`, `gemini`, `flow`, `flowmusic`, `notebooklm`).
-- `--include-thoughts` saves `thoughts.md` alongside `response.md` when the model returns thoughts.
-- New Gemini conversations default to **Chat mode** (Gemini's native default); pass `--mode task` to opt into Gemini Task mode (not available with `--temp`, where `--temp --mode task` fails fast with `mode-unavailable`).
-- **Google Flow note**: `flow.google.com`'s Generate button requires a trusted browser user gesture (`event.isTrusted`), so automated Flow generation submission is not supported; use `voyager` to list/open Flow projects and read/download generated assets (`voyager read <project-url>`), and trigger new Flow generations via real browser input.
-- `voyager status` shows the policy revision and available ops for each enabled site.
+- `--continue` takes the last succeeded conversation of that site; sites never overwrite each other's.
+- The page's thinking, when it shows any, is saved as `thoughts.md` beside `response.md`.
+- New Gemini conversations are in **Chat mode**; pass `--mode task` for Task mode (not with `--temp`).
+- New Flow projects open with Flow Agent on; voyager turns it off unless you pass `--agent`.
+- AI Studio never saves music sessions: their result is `ephemeral` and cannot be continued.
+- `voyager status` shows each site's switch, policy revision and available ops.
 
 ## Using it from an agent
 
