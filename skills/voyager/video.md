@@ -45,7 +45,7 @@ Wide shot, slow push in. In a single continuous shot, no scene cuts. An empty of
 - With an image in, the prompt describes motion only (camera, subject, surroundings) and calls the person "the subject" or "the woman": restating what the image shows confuses the model.
 - Without images, keep one character block (name, age, hair, face, clothes, voice) and paste it word for word into every prompt; change only action and setting. Reference images hold a face better than text.
 
-Flow's frames mode has its own Start and End slots, and an upload there first shows an image-rights notice only the person may agree to. `voyager flow --attach` cannot fill those slots yet: for frames, have the person upload them in the page, or try `voyager aistudio` with the images attached (not yet run).
+In Flow's frames mode the first `--attach` goes in the Start slot and the second in End (at most two). The first upload on an account shows Flow's image-rights notice: the job stops with `permission-missing`; the person agrees once in the page, then run it again.
 
 ## Edit and extend (Omni in Flow)
 

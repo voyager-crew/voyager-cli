@@ -150,6 +150,21 @@ describe('voyager flow', () => {
   it.each([
     [['--media', 'audio'], '--media must be one of image, video'],
     [['--video-type', 'frames'], '--video-type needs --media video'],
+    [
+      [
+        '--media',
+        'video',
+        '--video-type',
+        'frames',
+        '--attach',
+        'a',
+        '--attach',
+        'b',
+        '--attach',
+        'c',
+      ],
+      'at most two --attach',
+    ],
     [['--count', '0'], '--count must be a whole number from 1 to 4'],
     [['--count', '5'], '--count must be a whole number from 1 to 4'],
     [['--aspect', 'wide'], '--aspect must be a ratio'],

@@ -15,6 +15,7 @@ import {
   countOption,
   defined,
   modelOptions,
+  optionList,
   textOption,
   workspaceOption,
 } from './input';
@@ -36,6 +37,10 @@ export async function prepareFlow(fg: ForegroundContext, argv: ParsedArgs): Prom
   const videoType = choiceOption(argv, 'video-type', ['frames', 'ingredients'] as const);
   if (videoType !== undefined && mediaMode !== 'video') {
     throw failure('bad-request', '--video-type needs --media video');
+  }
+  // Frames mode has two slots: the first --attach is the Start frame, the second the End.
+  if (videoType === 'frames' && optionList(argv.options.attach).length > 2) {
+    throw failure('bad-request', '--video-type frames takes at most two --attach (Start, End)');
   }
   const options = modelOptions({
     mediaMode,
